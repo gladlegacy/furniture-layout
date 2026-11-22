@@ -986,6 +986,59 @@ export function resizeRoomBox(rooms: UnitRoom[], id: string, x: number, y: numbe
   return shiftToOrigin(rooms.map((room) => (room.id === id ? draft : room)))
 }
 
+export function resizePlanSpan(rooms: UnitRoom[], axis: 'x' | 'y', start: number, end: number, nextLength: number): UnitRoom[] | null {
+  if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(nextLength)) return null
+  const length = Math.round(nextLength)
+  const span = Math.round(end - start)
+  if (length < 40 || span < 1) return null
+  const delta = length - span
+  if (delta === 0) return rooms
+  const moved = rooms.map((room) => {
+    const origin = axis === 'x' ? room.x : room.y
+    const size = axis === 'x' ? room.w : room.d
+    const far = origin + size
+    if (origin > end - 0.5) {
+      const next = Math.round(origin + delta)
+      return axis === 'x' ? { ...room, x: next } : { ...room, y: next }
+    }
+    if (far > end - 0.5) {
+      const next = Math.round(size + delta)
+      return axis === 'x' ? { ...room, w: next } : { ...room, d: next }
+    }
+    return room
+  })
+  const fitted: UnitRoom[] = []
+  for (const room of moved) {
+    if (room.w < joinMinSpan(room.kind) || room.d < joinMinSpan(room.kind)) return null
+    const next = refitRoomOpenings(room)
+    if (!next) return null
+    fitted.push(next)
+  }
+  for (let i = 0; i < fitted.length; i += 1) {
+    for (let j = i + 1; j < fitted.length; j += 1) {
+      if (rectanglesOverlap(fitted[i]!, fitted[j]!)) return null
+    }
+  }
+  return shiftToOrigin(fitted)
+}
+
+function refitRoomOpenings(room: UnitRoom): UnitRoom | null {
+  const draft: UnitRoom = { ...room }
+  if (draft.door) {
+    const door = fitOpeningOnRoom(draft, draft.door, draft.kind === 'entrance' ? 90 : doorWidth(draft.kind))
+    if (!door) return null
+    draft.door = door
+  }
+  if (draft.extraDoors?.length) {
+    const extra = draft.extraDoors
+      .map((opening) => fitOpeningOnRoom(draft, opening, 70))
+      .filter((opening): opening is UnitOpening => opening !== null)
+    draft.extraDoors = extra.length > 0 ? extra : undefined
+  }
+  if (draft.window) draft.window = fitOpeningOnRoom(draft, draft.window, 60)
+  return draft
+}
+
 export function resizeJoinedRoom(rooms: UnitRoom[], id: string, width: number, depth: number): UnitRoom[] | null {
   const current = rooms.find((room) => room.id === id)
   if (!current) return null

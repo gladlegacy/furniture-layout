@@ -11,7 +11,7 @@ import { turnPlaced } from './layout/geometry.ts'
 import { largestEmpty } from './layout/openArea.ts'
 import { toggleSceneWindow } from './layout/pictureWindow.ts'
 import { buildLayouts, choiceNote, type RoomFocus, type RoomFurnishing, type ShownLayout } from './layout/roomLayouts.ts'
-import { deleteOutlineVertex, insertOutlinePoint, moveOutlineVertex } from './layout/shapeEdit.ts'
+import { deleteOutlineVertex, insertOutlinePoint, moveOutlineVertex, resizeRoom, setEdgeLength } from './layout/shapeEdit.ts'
 import { copyScene, createSample } from './sample.ts'
 import type { Scene } from './types.ts'
 import { GOAL_LABEL, uid } from './types.ts'
@@ -294,6 +294,20 @@ export default function App() {
                 onRotateFurniture={(id) => {
                   const current = activeLayout?.result.placed ?? []
                   patchLayout(activeLayout?.id ?? layoutId, current.map((item) => (item.id === id ? turnPlaced(item) : item)))
+                }}
+                onResizeBox={(width, depth) => {
+                  const next = resizeRoom(draft, width, depth)
+                  if (next === draft) return
+                  history.mark()
+                  setDraft(next)
+                  setScene(copyScene(next))
+                }}
+                onResizeEdge={(index, length) => {
+                  const next = setEdgeLength(draft, index, length)
+                  if (next === draft) return
+                  history.mark()
+                  setDraft(next)
+                  setScene(copyScene(next))
                 }}
                 onPictureWindow={(id) => {
                   history.mark()

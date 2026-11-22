@@ -633,6 +633,24 @@ input, select {
   paint-order: stroke fill;
 }
 
+.dim-hit {
+  cursor: text;
+  pointer-events: all;
+}
+
+.dim-input {
+  box-sizing: border-box;
+  width: 72px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid #c8c2b6;
+  border-radius: 6px;
+  background: #fffdf8;
+  color: #3f3b34;
+  font: 12px/20px Pretendard, sans-serif;
+  text-align: center;
+}
+
 .dim.dim-run { font-size: 10px; fill: var(--muted); }
 .piece-label { font-size: 12px; fill: #1c1b17; }
 .piece-size { font-size: 11px; fill: var(--muted); }

@@ -23,6 +23,31 @@ export function resizeRoom(scene: Scene, width: number, depth: number): Scene {
   return { ...scene, room: { ...scene.room, outline }, openings }
 }
 
+export function setEdgeLength(scene: Scene, index: number, length: number): Scene {
+  const edge = getEdge(scene.room.outline, index)
+  if (!edge || !(length >= 20) || edge.length < 1) return scene
+  const nextLength = round2(length)
+  if (Math.abs(nextLength - edge.length) < 0.05) return scene
+  const box = boundsOf(scene.room.outline)
+  const horizontal = Math.abs(edge.dy) < 0.5
+  const vertical = Math.abs(edge.dx) < 0.5
+  if (horizontal && Math.abs(edge.length - box.width) < 1) return resizeRoom(scene, nextLength, box.depth)
+  if (vertical && Math.abs(edge.length - box.depth) < 1) return resizeRoom(scene, box.width, nextLength)
+  const end = (index + 1) % scene.room.outline.length
+  const moved = moveOutlineVertex(scene, end, {
+    x: round2(edge.a.x + edge.dx * (nextLength / edge.length)),
+    y: round2(edge.a.y + edge.dy * (nextLength / edge.length)),
+  })
+  const openings = moved.openings.map((opening) => {
+    const host = getEdge(moved.room.outline, opening.edge)
+    if (!host) return opening
+    const width = Math.min(opening.width, Math.max(10, host.length - 4))
+    const offset = Math.max(0, Math.min(opening.offset, Math.max(0, host.length - width)))
+    return { ...opening, width: round2(width), offset: round2(offset) }
+  })
+  return { ...moved, openings }
+}
+
 export function moveOutlineVertex(scene: Scene, index: number, point: Point): Scene {
   if (index < 0 || index >= scene.room.outline.length) return scene
   const outline = scene.room.outline.map((vertex, vertexIndex) => (vertexIndex === index ? point : vertex))

@@ -15,6 +15,7 @@ import {
   openDoorway,
   openSharedWall,
   removeUnitRoom,
+  resizePlanSpan,
   resizeRoomBox,
   roomDoors,
   splitLivingKitchen,
@@ -299,7 +300,6 @@ export function UnitWorkspace({
             )}
           </div>
         )}
-        {notice && <p className="problem">{notice}</p>}
       </aside>
       <main className="stage">
         <InventoryPanel
@@ -347,6 +347,7 @@ export function UnitWorkspace({
             </button>
           ))}
         </div>
+        {notice && <p className="problem">{notice}</p>}
         {active && (
           <div className="views">
             <UnitScene3D
@@ -378,6 +379,16 @@ export function UnitWorkspace({
                 const next = resizeRoomBox(active.rooms, roomId, x, y, w, d)
                 if (!next) return false
                 writePlan({ ...active, rooms: next })
+                return true
+              }}
+              onResizeSpan={(axis, start, end, length) => {
+                const next = resizePlanSpan(active.rooms, axis, start, end, length)
+                if (!next) {
+                  setNotice('이 치수로는 칸이 겹치거나 너무 작아집니다.')
+                  return false
+                }
+                writePlan({ ...active, rooms: next })
+                setNotice(null)
                 return true
               }}
               onSelect={(room: UnitRoom) => setSelectedId(room.id)}
@@ -490,7 +501,7 @@ export function UnitWorkspace({
             집 크기로 가구 배치
           </button>
         </div>
-        <p className="hint">칸을 클릭하면 그 방을 고릅니다. 이름을 클릭하거나 우클릭 메뉴에서 바꿀 수 있습니다. 도면 밖 빈 곳을 우클릭하면 공간을 추가합니다. 문 위에서 우클릭하면 그 문을 없애고, 벽 위에서 우클릭하면 그 자리에 문을 넣거나 벽을 없앨 수 있습니다.</p>
+        <p className="hint">칸을 클릭하면 그 방을 고릅니다. 이름을 클릭하거나 우클릭 메뉴에서 바꿀 수 있습니다. 도면 밖 빈 곳을 우클릭하면 공간을 추가합니다. 치수를 클릭하면 그 벽의 길이를 입력할 수 있습니다. 문 위에서 우클릭하면 그 문을 없애고, 벽 위에서 우클릭하면 그 자리에 문을 넣거나 벽을 없앨 수 있습니다.</p>
       </main>
     </div>
   )

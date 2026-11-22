@@ -5,7 +5,7 @@ import { isPictureWindow } from '../layout/pictureWindow.ts'
 import { doorSwingPoints, joinMinSpan, neighborOnSegment, neighborsAcrossDoor, passageSpans, roomBoxFits, roomDoors, roomFits, settleRoom, wallLinks, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom, type UnitRoomKind } from '../layout/unitPlan.ts'
 import type { FurnitureType, Placed, Wall } from '../types.ts'
 import { FURNITURE_LABEL } from '../types.ts'
-import { DoorSwing, WindowStroke } from './planMarks.tsx'
+import { DimValue, DoorSwing, WindowStroke } from './planMarks.tsx'
 import { usePlanZoom } from './usePlanZoom.ts'
 
 const FURNITURE_FILL: Record<FurnitureType, string> = {
@@ -92,6 +92,7 @@ export function UnitPlan2D({
   onOpening,
   onMoveRoom,
   onResizeRoom,
+  onResizeSpan,
   onWalk,
   onDelete,
   onOpenDoor,
@@ -120,6 +121,7 @@ export function UnitPlan2D({
   onOpening: (roomId: string, kind: OpeningKind, opening: UnitOpening, slot?: number) => void
   onMoveRoom?: (roomId: string, x: number, y: number) => void
   onResizeRoom?: (roomId: string, x: number, y: number, width: number, depth: number) => boolean | void
+  onResizeSpan?: (axis: 'x' | 'y', start: number, end: number, length: number) => boolean | void
   onWalk?: (room: UnitRoom) => void
   onDelete?: (roomId: string) => void
   onOpenDoor?: (roomId: string) => void
@@ -613,7 +615,7 @@ export function UnitPlan2D({
             )}
           </g>
         ))}
-        <WallDimensions plan={plan} width={width} depth={depth} X={X} Y={Y} />
+        <WallDimensions plan={plan} width={width} depth={depth} X={X} Y={Y} onResizeSpan={onResizeSpan} />
         <Sunlight width={width} depth={depth} scale={scale} X={X} Y={Y} />
       </svg>
       {sizeEdit && (
@@ -905,87 +907,133 @@ function WallDimensions({
   depth,
   X,
   Y,
+  onResizeSpan,
 }: {
   plan: UnitPlan
   width: number
   depth: number
   X: (value: number) => number
   Y: (value: number) => number
+  onResizeSpan?: (axis: 'x' | 'y', start: number, end: number, length: number) => boolean | void
 }) {
+  const [edit, setEdit] = useState<string | null>(null)
   const xs = stops([0, width, ...plan.rooms.flatMap((room) => [room.x, room.x + room.w])])
   const ys = stops([0, depth, ...plan.rooms.flatMap((room) => [room.y, room.y + room.d])])
   const south = Y(0)
   const west = X(0)
+  const commit = (id: string, axis: 'x' | 'y', start: number, end: number) => (cm: number | null) => {
+    setEdit((current) => (current === id ? null : current))
+    if (cm == null) return
+    onResizeSpan?.(axis, start, end, cm)
+  }
   return (
     <g className="opening-dim" pointerEvents="none">
-      <SegmentChain horizontal from={xs} toSvg={X} face={south} chain={48} overall={92} total={Math.round(width)} />
-      <SegmentChain horizontal={false} from={ys} toSvg={Y} face={west} chain={-52} overall={-96} total={Math.round(depth)} />
+      <SegmentChain axis="x" edit={edit} onEdit={setEdit} onCommit={commit} horizontal from={xs} toSvg={X} face={south} chain={48} overall={92} />
+      <SegmentChain axis="y" edit={edit} onEdit={setEdit} onCommit={commit} horizontal={false} from={ys} toSvg={Y} face={west} chain={-52} overall={-96} />
     </g>
   )
 }
 
 function SegmentChain({
+  axis,
+  edit,
+  onEdit,
+  onCommit,
   horizontal,
   from,
   toSvg,
   face,
   chain,
   overall,
-  total,
 }: {
+  axis: 'x' | 'y'
+  edit: string | null
+  onEdit: (id: string) => void
+  onCommit: (id: string, axis: 'x' | 'y', start: number, end: number) => (cm: number | null) => void
   horizontal: boolean
   from: number[]
   toSvg: (value: number) => number
   face: number
   chain: number
   overall: number
-  total: number
 }) {
   const points = from.map(toSvg)
   const first = points[0] ?? 0
   const last = points[points.length - 1] ?? first
+  const startCm = from[0] ?? 0
+  const endCm = from[from.length - 1] ?? startCm
+  const overallId = `${axis}:all`
   return (
     <g>
       {from.slice(0, -1).map((start, index) => {
         const end = from[index + 1]!
         const a = points[index]!
         const b = points[index + 1]!
+        const id = `${axis}:${start}:${end}`
         return (
           <DimSpan
-            key={`${start}-${end}`}
+            key={id}
+            id={id}
+            editing={edit === id}
+            onEdit={onEdit}
+            onCommit={onCommit(id, axis, start, end)}
             horizontal={horizontal}
             a={a}
             b={b}
             face={face}
             at={face + chain}
-            label={formatMm(end - start)}
+            mm={end - start}
           />
         )
       })}
-      <DimSpan horizontal={horizontal} a={first} b={last} face={face} at={face + overall} label={formatMm(total)} />
+      <DimSpan
+        id={overallId}
+        editing={edit === overallId}
+        onEdit={onEdit}
+        onCommit={onCommit(overallId, axis, startCm, endCm)}
+        horizontal={horizontal}
+        a={first}
+        b={last}
+        face={face}
+        at={face + overall}
+        mm={endCm - startCm}
+        overall
+      />
     </g>
   )
 }
 
 function DimSpan({
+  id,
+  editing,
+  onEdit,
+  onCommit,
   horizontal,
   a,
   b,
   face,
   at,
-  label,
+  mm,
+  overall = false,
 }: {
+  id: string
+  editing: boolean
+  onEdit: (id: string) => void
+  onCommit: (cm: number | null) => void
   horizontal: boolean
   a: number
   b: number
   face: number
   at: number
-  label: string
+  mm: number
+  overall?: boolean
 }) {
   const start = Math.min(a, b)
   const end = Math.max(a, b)
   const mid = (start + end) / 2
   const tick = 3.5
+  const label = formatMm(mm)
+  const title = '클릭해서 mm로 입력합니다.'
   if (horizontal) {
     return (
       <g>
@@ -994,7 +1042,7 @@ function DimSpan({
         <line x1={start} y1={at} x2={end} y2={at} />
         <line x1={start - tick} y1={at + tick} x2={start + tick} y2={at - tick} />
         <line x1={end - tick} y1={at + tick} x2={end + tick} y2={at - tick} />
-        <text x={mid} y={at - 8} textAnchor="middle" className="dim">{label}</text>
+        <DimValue x={mid} y={at - 8} mm={mm} label={label} editing={editing} title={title} hit={overall ? 72 : 64} onEdit={() => onEdit(id)} onCommit={onCommit} />
       </g>
     )
   }
@@ -1005,7 +1053,19 @@ function DimSpan({
       <line x1={at} y1={start} x2={at} y2={end} />
       <line x1={at - tick} y1={start + tick} x2={at + tick} y2={start - tick} />
       <line x1={at - tick} y1={end + tick} x2={at + tick} y2={end - tick} />
-      <text x={at - 10} y={mid} textAnchor="middle" dominantBaseline="middle" className="dim" transform={`rotate(-90 ${at - 10} ${mid})`}>{label}</text>
+      <DimValue
+        x={at - 10}
+        y={mid}
+        mm={mm}
+        label={label}
+        editing={editing}
+        title={title}
+        baseline="middle"
+        transform={`rotate(-90 ${at - 10} ${mid})`}
+        hit={overall ? 72 : 64}
+        onEdit={() => onEdit(id)}
+        onCommit={onCommit}
+      />
     </g>
   )
 }

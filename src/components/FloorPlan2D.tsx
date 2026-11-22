@@ -6,7 +6,7 @@ import { formatMm, measureRoom, type EdgeMeasure, type TriangleMeasure } from '.
 import { backSegment, furnitureAnchor, furnitureQuad, resizePlaced } from '../layout/geometry.ts'
 import { isPictureWindow } from '../layout/pictureWindow.ts'
 import { alongEdge, boundsOf, getEdge, inwardNormal, pointAt, signedArea, slideOpening, snap10, type Bounds } from '../layout/polygon.ts'
-import { DoorSwing, WindowStroke } from './planMarks.tsx'
+import { DimValue, DoorSwing, WindowStroke } from './planMarks.tsx'
 import { usePlanZoom } from './usePlanZoom.ts'
 
 const FILL: Record<FurnitureType, string> = {
@@ -45,6 +45,8 @@ type FloorPlanProps = {
   canUndo?: boolean
   canRedo?: boolean
   onPictureWindow?: (id: string) => void
+  onResizeBox?: (width: number, depth: number) => void
+  onResizeEdge?: (index: number, length: number) => void
 }
 
 type MoveDrag =
@@ -90,7 +92,7 @@ function pointFromClient(svg: SVGSVGElement, clientX: number, clientY: number, f
   return snap ? { x: snap10(x), y: snap10(y) } : { x, y }
 }
 
-export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onMoveVertex, onDeleteVertex, onMoveFurniture, onResizeFurniture, onMoveOpening, onRotateFurniture, onUndo, onRedo, canUndo = false, canRedo = false, onPictureWindow }: FloorPlanProps) {
+export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onMoveVertex, onDeleteVertex, onMoveFurniture, onResizeFurniture, onMoveOpening, onRotateFurniture, onUndo, onRedo, canUndo = false, canRedo = false, onPictureWindow, onResizeBox, onResizeEdge }: FloorPlanProps) {
   const frameRef = useRef<Frame | null>(null)
   const stopDrag = useRef<(() => void) | null>(null)
   const moveRef = useRef<MoveDrag | null>(null)
@@ -316,7 +318,7 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
             }}
           />
         ))}
-        <DimensionLayer outline={room.outline} dims={dims} ccw={ccw} X={X} Y={Y} />
+        <DimensionLayer outline={room.outline} dims={dims} ccw={ccw} X={X} Y={Y} onResizeBox={onResizeBox} onResizeEdge={onResizeEdge} />
         <VertexNames outline={room.outline} X={X} Y={Y} />
         {tool && room.outline.map((point, index) => (
           <circle
@@ -392,24 +394,51 @@ function DimensionLayer({
   ccw,
   X,
   Y,
+  onResizeBox,
+  onResizeEdge,
 }: {
   outline: Point[]
   dims: ReturnType<typeof measureRoom>
   ccw: boolean
   X: (x: number) => number
   Y: (y: number) => number
+  onResizeBox?: (width: number, depth: number) => void
+  onResizeEdge?: (index: number, length: number) => void
 }) {
+  const [edit, setEdit] = useState<string | null>(null)
   const box = boundsOf(outline)
+  const commit = (id: string, apply: (cm: number) => void) => (cm: number | null) => {
+    setEdit((current) => (current === id ? null : current))
+    if (cm == null) return
+    apply(cm)
+  }
   return (
     <g pointerEvents="none">
       {dims.edges.filter((edge) => !coveredByOverall(edge, box)).map((edge) => (
-        <EdgeDimension key={edge.index} edge={edge} ccw={ccw} X={X} Y={Y} />
+        <EdgeDimension
+          key={edge.index}
+          edge={edge}
+          ccw={ccw}
+          X={X}
+          Y={Y}
+          editing={edit === `edge:${edge.index}`}
+          onEdit={() => setEdit(`edge:${edge.index}`)}
+          onCommit={commit(`edge:${edge.index}`, (cm) => onResizeEdge?.(edge.index, cm))}
+        />
       ))}
       {dims.corners.filter((corner) => corner.bent).map((corner) => (
         <CornerAngle key={corner.index} corner={corner} outline={outline} X={X} Y={Y} />
       ))}
       {dims.triangle && <AltitudeMark triangle={dims.triangle} edges={dims.edges} X={X} Y={Y} />}
-      <OverallDimensions box={box} X={X} Y={Y} />
+      <OverallDimensions
+        box={box}
+        X={X}
+        Y={Y}
+        edit={edit}
+        onEdit={setEdit}
+        onWidth={commit('width', (cm) => onResizeBox?.(cm, box.depth))}
+        onDepth={commit('depth', (cm) => onResizeBox?.(box.width, cm))}
+      />
     </g>
   )
 }
@@ -431,11 +460,17 @@ function EdgeDimension({
   ccw,
   X,
   Y,
+  editing,
+  onEdit,
+  onCommit,
 }: {
   edge: EdgeMeasure
   ccw: boolean
   X: (x: number) => number
   Y: (y: number) => number
+  editing: boolean
+  onEdit: () => void
+  onCommit: (cm: number | null) => void
 }) {
   const ax = X(edge.a.x)
   const ay = Y(edge.a.y)
@@ -463,9 +498,24 @@ function EdgeDimension({
       <line x1={ax + nx * 11} y1={ay + ny * 11} x2={bx + nx * 11} y2={by + ny * 11} className="dim-line" />
       <line x1={ax} y1={ay} x2={ax + nx * 14} y2={ay + ny * 14} className="dim-line" />
       <line x1={bx} y1={by} x2={bx + nx * 14} y2={by + ny * 14} className="dim-line" />
-      <text x={mx} y={my} textAnchor="middle" dominantBaseline="middle" className="dim" transform={`rotate(${deg} ${mx} ${my})`}>
-        {formatMm(edge.length)}
-      </text>
+      {edge.diagonal ? (
+        <text x={mx} y={my} textAnchor="middle" dominantBaseline="middle" className="dim" transform={`rotate(${deg} ${mx} ${my})`}>
+          {formatMm(edge.length)}
+        </text>
+      ) : (
+        <DimValue
+          x={mx}
+          y={my}
+          mm={edge.length}
+          label={formatMm(edge.length)}
+          editing={editing}
+          title="클릭해서 mm로 입력합니다."
+          baseline="middle"
+          transform={`rotate(${deg} ${mx} ${my})`}
+          onEdit={onEdit}
+          onCommit={onCommit}
+        />
+      )}
     </g>
   )
 }
@@ -540,10 +590,18 @@ function OverallDimensions({
   box,
   X,
   Y,
+  edit,
+  onEdit,
+  onWidth,
+  onDepth,
 }: {
   box: Bounds
   X: (x: number) => number
   Y: (y: number) => number
+  edit: string | null
+  onEdit: (id: string) => void
+  onWidth: (cm: number | null) => void
+  onDepth: (cm: number | null) => void
 }) {
   const left = X(box.minX)
   const right = X(box.maxX)
@@ -551,18 +609,39 @@ function OverallDimensions({
   const top = Y(box.maxY)
   const dimY = bottom + 40
   const dimX = left - 40
+  const midY = (top + bottom) / 2
   return (
     <g>
       <line x1={left} y1={bottom} x2={left} y2={dimY} className="dim-line" />
       <line x1={right} y1={bottom} x2={right} y2={dimY} className="dim-line" />
       <line x1={left} y1={dimY} x2={right} y2={dimY} className="dim-line" />
-      <text x={(left + right) / 2} y={dimY - 5} textAnchor="middle" className="dim">전체 가로 {formatMm(box.width)}</text>
+      <DimValue
+        x={(left + right) / 2}
+        y={dimY - 5}
+        mm={box.width}
+        label={`전체 가로 ${formatMm(box.width)}`}
+        editing={edit === 'width'}
+        title="전체 가로를 mm로 입력합니다."
+        hit={128}
+        onEdit={() => onEdit('width')}
+        onCommit={onWidth}
+      />
       <line x1={left} y1={top} x2={dimX} y2={top} className="dim-line" />
       <line x1={left} y1={bottom} x2={dimX} y2={bottom} className="dim-line" />
       <line x1={dimX} y1={top} x2={dimX} y2={bottom} className="dim-line" />
-      <text x={dimX} y={(top + bottom) / 2} textAnchor="middle" dominantBaseline="middle" className="dim" transform={`rotate(-90 ${dimX} ${(top + bottom) / 2})`}>
-        전체 세로 {formatMm(box.depth)}
-      </text>
+      <DimValue
+        x={dimX}
+        y={midY}
+        mm={box.depth}
+        label={`전체 세로 ${formatMm(box.depth)}`}
+        editing={edit === 'depth'}
+        title="전체 세로를 mm로 입력합니다."
+        baseline="middle"
+        transform={`rotate(-90 ${dimX} ${midY})`}
+        hit={128}
+        onEdit={() => onEdit('depth')}
+        onCommit={onDepth}
+      />
     </g>
   )
 }

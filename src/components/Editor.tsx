@@ -94,7 +94,7 @@ export function Editor({
   return (
     <aside className="editor compact">
       <Fold title="방 모양">
-        <p className="hint">변 길이는 평면도 바깥에 두고, 꺾인 꼭짓점에는 각도를 표시합니다. 방 크기는 레퍼런스에서 가져온 집이나 방도 가로와 세로로 바꿉니다.</p>
+        <p className="hint">치수를 클릭하면 그 벽의 길이를 mm로 바꿀 수 있습니다. 꺾인 꼭짓점에는 각도를 표시합니다.</p>
         <div className="fields">
           <NumberField label="방 가로" suffix="mm" value={toMm(dims.width)} onChange={(width) => onChange(resizeRoom(scene, toCm(width), dims.depth))} />
           <NumberField label="방 세로" suffix="mm" value={toMm(dims.depth)} onChange={(depth) => onChange(resizeRoom(scene, dims.width, toCm(depth)))} />

@@ -1,3 +1,90 @@
+import { useRef } from 'react'
+
+export function DimValue({
+  x,
+  y,
+  mm,
+  label,
+  editing,
+  title,
+  transform,
+  baseline = 'auto',
+  hit = 64,
+  onEdit,
+  onCommit,
+}: {
+  x: number
+  y: number
+  mm: number
+  label: string
+  editing: boolean
+  title: string
+  transform?: string
+  baseline?: 'middle' | 'auto'
+  hit?: number
+  onEdit: () => void
+  onCommit: (cm: number | null) => void
+}) {
+  const skip = useRef(false)
+  if (editing) {
+    const width = 72
+    const left = Math.max(4, x - width / 2)
+    const top = baseline === 'middle' ? y - 12 : y - 20
+    return (
+      <foreignObject x={left} y={top} width={width} height={24} onPointerDown={(event) => event.stopPropagation()}>
+        <input
+          className="dim-input"
+          defaultValue={String(Math.round(mm * 10))}
+          autoFocus
+          aria-label={title}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              skip.current = true
+              event.currentTarget.blur()
+            } else if (event.key === 'Enter') {
+              event.currentTarget.blur()
+            }
+          }}
+          onBlur={(event) => {
+            if (skip.current) {
+              skip.current = false
+              onCommit(null)
+              return
+            }
+            onCommit(readMm(event.currentTarget.value))
+          }}
+        />
+      </foreignObject>
+    )
+  }
+  const top = baseline === 'middle' ? y - 10 : y - 16
+  return (
+    <g
+      className="dim-hit"
+      transform={transform}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        onEdit()
+      }}
+    >
+      <rect x={x - hit / 2} y={top} width={hit} height={18} fill="transparent" />
+      <text x={x} y={y} textAnchor="middle" dominantBaseline={baseline === 'middle' ? 'middle' : undefined} className="dim">
+        <title>{title}</title>
+        {label}
+      </text>
+    </g>
+  )
+}
+
+function readMm(text: string): number | null {
+  const value = Number(text.replace(/mm/gi, '').replace(/,/g, '').trim())
+  if (!Number.isFinite(value)) return null
+  return Math.round(value / 10)
+}
+
 export function WindowStroke({
   a,
   b,

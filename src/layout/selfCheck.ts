@@ -3,9 +3,10 @@ import { nextWindowSize } from './pictureWindow.ts'
 import { buildLayouts, sceneForChoice } from './roomLayouts.ts'
 import { generateAll, solve, validate } from './generate.ts'
 import { measureRoom } from './dimensions.ts'
-import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, doorSwingPoints, generateUnitPlans, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openSharedWall, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
+import { setEdgeLength } from './shapeEdit.ts'
+import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, doorSwingPoints, generateUnitPlans, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openSharedWall, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
 import { largestEmpty } from './openArea.ts'
-import { rectangleOutline, slideOpening } from './polygon.ts'
+import { boundsOf, rectangleOutline, slideOpening } from './polygon.ts'
 import { createSample } from '../sample.ts'
 import { backEdge } from './geometry.ts'
 import type { Scene } from '../types.ts'
@@ -309,4 +310,31 @@ const entranceScene = sceneFromUnitRoom({ id: 'door', kind: 'entrance', name: '�
 assert(entranceScene.furniture.some((item) => item.type === 'shoeCabinet'), '현관에 신발장')
 const entranceLayout = generateAll(entranceScene).find((result) => result.goal === 'storage')
 assert(entranceLayout?.ok === true && entranceLayout.placed.some((item) => item.type === 'shoeCabinet'), '신발장을 배치')
+const spanDoor = { wall: 'south' as const, offset: 40, width: 90 }
+const spanLeft: UnitRoom = { id: 'left', kind: 'corridor', name: '복도', x: 0, y: 0, w: 200, d: 200, door: spanDoor, window: null }
+const spanRight: UnitRoom = { id: 'right', kind: 'corridor', name: '복도 2', x: 200, y: 0, w: 180, d: 200, door: spanDoor, window: null }
+const grownSpan = resizePlanSpan([spanLeft, spanRight], 'x', 0, 200, 260)
+const grownLeft = grownSpan?.find((room) => room.id === 'left')
+const grownRight = grownSpan?.find((room) => room.id === 'right')
+assert(grownLeft?.w === 260 && grownRight?.x === 260 && grownRight.w === 180, '가로 치수가 끝선을 밀고 옆 칸을 옮김')
+const overallSpan = resizePlanSpan([spanLeft, spanRight], 'x', 0, 380, 460)
+const overallRight = overallSpan?.find((room) => room.id === 'right')
+assert(overallSpan?.find((room) => room.id === 'left')?.w === 200 && overallRight?.w === 260 && overallRight.x === 200, '전체 가로는 바깥 끝 칸만 늘림')
+assert(resizePlanSpan([spanLeft, spanRight], 'x', 0, 200, 50) === null, '너무 짧은 치수는 거절')
+const deeper = resizePlanSpan([spanLeft, spanRight], 'y', 0, 200, 240)
+assert(deeper?.every((room) => room.d === 240) === true, '세로 치수가 두 칸을 늘림')
+const crossing: UnitRoom = { id: 'wide', kind: 'corridor', name: '넓은 복도', x: 0, y: 200, w: 380, d: 120, door: null, window: null }
+const across = resizePlanSpan([spanLeft, spanRight, crossing], 'x', 0, 200, 260)
+assert(across?.find((room) => room.id === 'wide')?.w === 440, '치수선을 가로지르는 칸도 늘어남')
+assert(across?.find((room) => room.id === 'right')?.x === 260, '치수선 너머의 칸은 같은 만큼 이동')
+const sampleBox = boundsOf(createSample().room.outline)
+const widerRoom = setEdgeLength(createSample(), 0, sampleBox.width + 40)
+const widerBox = boundsOf(widerRoom.room.outline)
+assert(Math.abs(widerBox.width - (sampleBox.width + 40)) < 1 && Math.abs(widerBox.depth - sampleBox.depth) < 1, '전체 가로 변 길이')
+const bent = setEdgeLength({
+  ...createSample(),
+  openings: [],
+  room: { height: 250, outline: [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 120 }, { x: 180, y: 120 }, { x: 180, y: 220 }, { x: 0, y: 220 }] },
+}, 2, 160)
+assert(Math.abs((bent.room.outline[3]?.x ?? 0) - 140) < 0.1 && Math.abs((bent.room.outline[3]?.y ?? 0) - 120) < 0.1, '가로 벽 하나의 길이')
 console.log('selfCheck ok')
