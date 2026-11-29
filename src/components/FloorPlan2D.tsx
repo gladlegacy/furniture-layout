@@ -6,6 +6,7 @@ import { formatMm, measureRoom, type EdgeMeasure, type TriangleMeasure } from '.
 import { backSegment, furnitureAnchor, furnitureQuad, resizePlaced } from '../layout/geometry.ts'
 import { isPictureWindow } from '../layout/pictureWindow.ts'
 import { alongEdge, boundsOf, getEdge, inwardNormal, pointAt, signedArea, slideOpening, snap10, type Bounds } from '../layout/polygon.ts'
+import { DEFAULT_SUN, sunAzimuth, sunBands, type SunWay } from '../layout/sunlight.ts'
 import { DimValue, DoorSwing, WindowStroke } from './planMarks.tsx'
 import { usePlanZoom } from './usePlanZoom.ts'
 
@@ -47,6 +48,7 @@ type FloorPlanProps = {
   onPictureWindow?: (id: string) => void
   onResizeBox?: (width: number, depth: number) => void
   onResizeEdge?: (index: number, length: number) => void
+  sunWay?: SunWay
 }
 
 type MoveDrag =
@@ -92,7 +94,7 @@ function pointFromClient(svg: SVGSVGElement, clientX: number, clientY: number, f
   return snap ? { x: snap10(x), y: snap10(y) } : { x, y }
 }
 
-export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onMoveVertex, onDeleteVertex, onMoveFurniture, onResizeFurniture, onMoveOpening, onRotateFurniture, onUndo, onRedo, canUndo = false, canRedo = false, onPictureWindow, onResizeBox, onResizeEdge }: FloorPlanProps) {
+export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onMoveVertex, onDeleteVertex, onMoveFurniture, onResizeFurniture, onMoveOpening, onRotateFurniture, onUndo, onRedo, canUndo = false, canRedo = false, onPictureWindow, onResizeBox, onResizeEdge, sunWay = DEFAULT_SUN }: FloorPlanProps) {
   const frameRef = useRef<Frame | null>(null)
   const stopDrag = useRef<(() => void) | null>(null)
   const moveRef = useRef<MoveDrag | null>(null)
@@ -318,6 +320,7 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
             }}
           />
         ))}
+        <PlanSunlight outline={room.outline} X={X} Y={Y} scale={frame.scale} way={sunWay} />
         <DimensionLayer outline={room.outline} dims={dims} ccw={ccw} X={X} Y={Y} onResizeBox={onResizeBox} onResizeEdge={onResizeEdge} />
         <VertexNames outline={room.outline} X={X} Y={Y} />
         {tool && room.outline.map((point, index) => (
@@ -357,6 +360,44 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
         </form>
       )}
     </figure>
+  )
+}
+
+function PlanSunlight({
+  outline,
+  X,
+  Y,
+  scale,
+  way,
+}: {
+  outline: Point[]
+  X: (x: number) => number
+  Y: (y: number) => number
+  scale: number
+  way: SunWay
+}) {
+  const box = boundsOf(outline)
+  const bands = sunBands(box.minX, box.minY, box.width, box.depth, way)
+  const az = sunAzimuth(way)
+  const rad = (az * Math.PI) / 180
+  const cx = X((box.minX + box.maxX) / 2)
+  const top = Y(box.maxY) - 28
+  return (
+    <g pointerEvents="none">
+      <g className="sunlight">
+        {bands.map((band) => (
+          <rect key={`${band.x}-${band.y}-${band.w}`} x={X(band.x)} y={Y(band.y + band.d)} width={band.w * scale} height={band.d * scale} />
+        ))}
+      </g>
+      <g className="compass" transform={`translate(${cx} ${top})`}>
+        <text y="12" textAnchor="middle">N</text>
+        <path d="M0 16 L-12 44 L0 50 L12 44 Z" />
+        <path d="M0 16 L12 44 L0 50 Z" />
+        <g className="compass-sun" transform={`translate(${Math.sin(rad) * 22} ${36 - Math.cos(rad) * 22})`}>
+          <circle r="5" />
+        </g>
+      </g>
+    </g>
   )
 }
 
@@ -836,10 +877,14 @@ function DoorMark({
 function ZoomButtons({ zoomBy, onUndo, onRedo, canUndo, canRedo }: { zoomBy: (factor: number) => void; onUndo?: () => void; onRedo?: () => void; canUndo: boolean; canRedo: boolean }) {
   return (
     <span className="plan-zoom">
-      <button type="button" onClick={onUndo} disabled={!canUndo}>되돌리기</button>
-      <button type="button" onClick={onRedo} disabled={!canRedo}>다시 실행</button>
-      <button type="button" onClick={() => zoomBy(1 / 1.25)}>축소</button>
-      <button type="button" onClick={() => zoomBy(1.25)}>확대</button>
+      <span className="seg">
+        <button type="button" onClick={onUndo} disabled={!canUndo}>되돌리기</button>
+        <button type="button" onClick={onRedo} disabled={!canRedo}>다시 실행</button>
+      </span>
+      <span className="seg">
+        <button type="button" onClick={() => zoomBy(1 / 1.25)}>축소</button>
+        <button type="button" onClick={() => zoomBy(1.25)}>확대</button>
+      </span>
     </span>
   )
 }

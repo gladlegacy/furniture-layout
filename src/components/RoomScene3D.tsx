@@ -1,9 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo } from 'react'
-import { Canvas, useThree } from '@react-three/fiber'
-import { Edges } from '@react-three/drei'
-import { DoubleSide, Euler, NoToneMapping, Shape, Vector3, type OrthographicCamera } from 'three'
-import type { FurnitureType, Opening, Placed, Room } from '../types.ts'
-import { boundsOf, getEdge, signedArea } from '../layout/polygon.ts'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { DoubleSide, Euler, NoToneMapping, Plane, Raycaster, Shape, Vector2, Vector3, type Object3D, type OrthographicCamera } from 'three'
+import type { Opening, Placed, Room } from '../types.ts'
+import { isInside } from '../layout/geometry.ts'
+import { boundsOf, getEdge, nearestEdgePoint, pointInPolygon, signedArea } from '../layout/polygon.ts'
+import { lightsFromOpenings, type SunWay } from '../layout/sunlight.ts'
+import { Daylight } from './Daylight.tsx'
+import { DoorModel, FurnitureModel } from './Furniture3D.tsx'
+import { GLASS, SKIRT, WALL_PAINT, woodFloorMap } from './sceneMaterials.ts'
+import { SunControls } from './SunControls.tsx'
 
 type SceneProps = {
   room: Room
@@ -11,56 +16,114 @@ type SceneProps = {
   placed: Placed[]
   resetKey: number
   onReset: () => void
+  sunWay: SunWay
+  onSunWay: (way: SunWay) => void
+  onMoveFurniture?: (id: string, x: number, y: number) => void
 }
 
-const WALL = '#fbfbfa'
-const FRAME = '#fbfbfa'
+const WALL = WALL_PAINT
+const FRAME = '#ebe6dc'
 const THICK = 12
+const BODY = 20
+const EYE = 1.55
 
-export function RoomScene3D({ room, openings, placed, resetKey, onReset }: SceneProps) {
+export function RoomScene3D({ room, openings, placed, resetKey, onReset, sunWay, onSunWay, onMoveFurniture }: SceneProps) {
+  const box = boundsOf(room.outline)
+  const span = Math.max(box.width, box.depth) / 100
+  const cx = (box.minX + box.maxX) / 200
+  const cz = (box.minY + box.maxY) / 200
+  const windows = useMemo(() => lightsFromOpenings(room, openings), [openings, room])
+  const roofs = useMemo(
+    () => [{ x: cx, z: cz, w: box.width / 100, d: box.depth / 100, height: room.height / 100 }],
+    [box.depth, box.width, cx, cz, room.height],
+  )
+  const [walking, setWalking] = useState(false)
+  const [held, setHeld] = useState<{ id: string; x: number; y: number } | null>(null)
+  const walkingRef = useRef(false)
+  const shown = useMemo(
+    () => (held ? placed.map((item) => (item.id === held.id ? { ...item, x: held.x, y: held.y } : item)) : placed),
+    [held, placed],
+  )
+  const lockedOnce = useRef(false)
+  const leaveWalk = () => {
+    walkingRef.current = false
+    lockedOnce.current = false
+    setWalking(false)
+    if (document.pointerLockElement) document.exitPointerLock()
+  }
+  const beginWalk = () => {
+    walkingRef.current = true
+    lockedOnce.current = false
+    setWalking(true)
+    const target = document.documentElement
+    void Promise.resolve(target.requestPointerLock?.() as void | Promise<void>).catch(() => {})
+  }
+  useEffect(() => {
+    if (!walking) return
+    document.documentElement.classList.add('walk-lock')
+    const onLock = () => {
+      if (!walkingRef.current) return
+      if (document.pointerLockElement) {
+        lockedOnce.current = true
+        return
+      }
+      if (lockedOnce.current) leaveWalk()
+    }
+    document.addEventListener('pointerlockchange', onLock)
+    return () => {
+      document.documentElement.classList.remove('walk-lock')
+      document.removeEventListener('pointerlockchange', onLock)
+    }
+  }, [walking])
+  const world = (
+    <group scale={[-1, 1, 1]}>
+      <Daylight cx={cx} cz={cz} span={span} way={sunWay} windows={windows} ceilings={walking ? roofs : []} />
+      <Floor room={room} />
+      <Walls room={room} openings={openings} />
+      {shown.map((item) => (
+        <FurniturePiece key={item.id} item={item} lifted={held?.id === item.id} />
+      ))}
+    </group>
+  )
   return (
-    <figure className="scene">
+    <figure className={walking ? 'scene walking' : 'scene'}>
       <figcaption>
-        3D 보기
-        <button type="button" onClick={onReset}>기본 각도</button>
+        {walking ? '둘러보기' : '3D 보기'}
+        {walking ? (
+          <span className="walk-exit">Esc로 나가기</span>
+        ) : (
+          <span className="scene-tools">
+            <SunControls way={sunWay} onChange={onSunWay} />
+            <button type="button" onClick={onReset}>기본 각도</button>
+          </span>
+        )}
       </figcaption>
       <div className="canvas-wrap">
-        <Canvas orthographic shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]}>
-          <color attach="background" args={['#e4dfd4']} />
-          <hemisphereLight args={['#ffffff', '#f3e6d0', 1.2]} />
-          <ambientLight intensity={0.55} />
-          <group scale={[-1, 1, 1]}>
-            <directionalLight
-              position={[6, 11, 4]}
-              intensity={1.2}
-              castShadow
-              shadow-mapSize-width={2048}
-              shadow-mapSize-height={2048}
-              shadow-camera-near={0.5}
-              shadow-camera-far={40}
-              shadow-camera-left={-10}
-              shadow-camera-right={10}
-              shadow-camera-top={10}
-              shadow-camera-bottom={-10}
-              shadow-bias={-0.0006}
-            />
-            <Floor room={room} />
-            <Walls room={room} openings={openings} />
-            {placed.map((item) => (
-              <FurniturePiece key={item.id} item={item} />
-            ))}
-          </group>
-          <FreeView />
-          <CameraRig room={room} resetKey={resetKey} />
-        </Canvas>
+        {walking && <span className="walk-place">현재 위치 · 방 안</span>}
+        {walking && <span className="walk-cross" aria-hidden="true" />}
+        {walking ? (
+          <Canvas key="walk" orthographic={false} shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]} camera={{ fov: 68, near: 0.08, far: 40, position: [-cx, EYE, cz] }}>
+            <color attach="background" args={['#e8e8e8']} />
+            {world}
+            <RoomWalker room={room} placed={placed} onExit={leaveWalk} />
+          </Canvas>
+        ) : (
+          <Canvas orthographic shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]}>
+            <color attach="background" args={['#e8e8e8']} />
+            {world}
+            <OverviewPointer room={room} placed={placed} onWalk={beginWalk} onMove={onMoveFurniture} onHeld={setHeld} />
+            <CameraRig room={room} resetKey={resetKey} />
+          </Canvas>
+        )}
       </div>
-      <p className="hint">드래그로 시선을 자유롭게 돌리고, 우클릭으로 옮기고, 휠로 확대합니다.</p>
+      <p className="hint">{walking ? 'Esc를 누르기 전에는 마우스가 시선만 움직입니다. WASD 또는 방향키로 걷습니다.' : '가구를 잡아 옮기고, 빈곳을 드래그하면 회전합니다. 우클릭하면 방 안을 걸어 다닙니다. 휠로 확대합니다.'}</p>
     </figure>
   )
 }
 
 function Floor({ room }: { room: Room }) {
   const box = boundsOf(room.outline)
+  const map = useMemo(() => woodFloorMap(box.width / 70, box.depth / 16), [box.depth, box.width])
   const shape = useMemo(() => {
     const next = new Shape()
     const outline = signedArea(room.outline) >= 0 ? room.outline : [...room.outline].reverse()
@@ -77,11 +140,11 @@ function Floor({ room }: { room: Room }) {
     <group>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[(box.minX + box.maxX) / 200, -0.08, (box.minY + box.maxY) / 200]} receiveShadow>
         <planeGeometry args={[40, 40]} />
-        <meshStandardMaterial color="#c5c2b0" />
+        <meshStandardMaterial color="#cfc8be" roughness={0.9} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.03, 0]} receiveShadow>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
         <shapeGeometry args={[shape]} />
-        <meshStandardMaterial color="#e8d5b6" roughness={0.92} side={DoubleSide} />
+        <meshStandardMaterial map={map} roughness={0.78} side={DoubleSide} />
       </mesh>
     </group>
   )
@@ -113,68 +176,286 @@ function CameraRig({ room, resetKey }: { room: Room; resetKey: number }) {
   return null
 }
 
-function FreeView() {
+function roomStand(x: number, y: number, room: Room, placed: Placed[]): boolean {
+  if (!pointInPolygon({ x, y }, room.outline)) return false
+  const wall = nearestEdgePoint(room.outline, { x, y })
+  if (wall && wall.distance < BODY) return false
+  return !placed.some((item) => x > item.x - 8 && x < item.x + item.w + 8 && y > item.y - 8 && y < item.y + item.d + 8)
+}
+
+function roomStart(room: Room, placed: Placed[]): { x: number; y: number } {
+  const box = boundsOf(room.outline)
+  for (let iy = 1; iy <= 6; iy++) {
+    for (let ix = 1; ix <= 6; ix++) {
+      const x = box.minX + (box.width * ix) / 7
+      const y = box.minY + (box.depth * iy) / 7
+      if (roomStand(x, y, room, placed)) return { x, y }
+    }
+  }
+  return { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
+}
+
+function RoomWalker({ room, placed, onExit }: { room: Room; placed: Placed[]; onExit: () => void }) {
+  const camera = useThree((state) => state.camera)
+  const keys = useRef(new Set<string>())
+  const look = useRef({ yaw: 0, pitch: 0 })
+  const pos = useRef({ x: 0, y: 0 })
+
+  useLayoutEffect(() => {
+    const start = roomStart(room, placed)
+    pos.current = start
+    const box = boundsOf(room.outline)
+    const cx = (box.minX + box.maxX) / 2
+    const cz = (box.minY + box.maxY) / 2
+    look.current.yaw = Math.atan2(cx - start.x, cz - start.y)
+    look.current.pitch = 0
+    camera.position.set(-start.x / 100, EYE, start.y / 100)
+    camera.lookAt(-cx / 100, EYE, cz / 100)
+  }, [camera, placed, room])
+
+  useEffect(() => {
+    const typing = (event: Event) => {
+      const target = event.target
+      return target instanceof HTMLElement && Boolean(target.closest('input, textarea, select'))
+    }
+    const down = (event: KeyboardEvent) => {
+      if (typing(event)) return
+      keys.current.add(event.key.toLowerCase())
+      if (event.key.startsWith('Arrow')) event.preventDefault()
+      if (event.key === 'Escape') onExit()
+    }
+    const up = (event: KeyboardEvent) => {
+      keys.current.delete(event.key.toLowerCase())
+    }
+    const turn = (dx: number, dy: number) => {
+      if (!dx && !dy) return
+      look.current.yaw += dx * 0.0022
+      look.current.pitch = Math.max(-0.9, Math.min(0.9, look.current.pitch - dy * 0.002))
+    }
+    const onMouseMove = (event: MouseEvent) => turn(event.movementX, event.movementY)
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('mousemove', onMouseMove)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('mousemove', onMouseMove)
+    }
+  }, [onExit])
+
+  useFrame((_, delta) => {
+    const pressed = keys.current
+    const yaw = look.current.yaw
+    const forwardX = Math.sin(yaw)
+    const forwardZ = Math.cos(yaw)
+    const rightX = -Math.cos(yaw)
+    const rightZ = Math.sin(yaw)
+    let mx = 0
+    let mz = 0
+    if (pressed.has('w') || pressed.has('arrowup')) {
+      mx += forwardX
+      mz += forwardZ
+    }
+    if (pressed.has('s') || pressed.has('arrowdown')) {
+      mx -= forwardX
+      mz -= forwardZ
+    }
+    if (pressed.has('d') || pressed.has('arrowright')) {
+      mx -= rightX
+      mz -= rightZ
+    }
+    if (pressed.has('a') || pressed.has('arrowleft')) {
+      mx += rightX
+      mz += rightZ
+    }
+    const length = Math.hypot(mx, mz)
+    if (length > 0) {
+      const step = 155 * Math.min(delta, 0.05)
+      const nx = pos.current.x + (mx / length) * step
+      const ny = pos.current.y + (mz / length) * step
+      if (roomStand(nx, pos.current.y, room, placed)) pos.current.x = nx
+      if (roomStand(pos.current.x, ny, room, placed)) pos.current.y = ny
+    }
+    const { x, y } = pos.current
+    camera.position.set(-x / 100, EYE, y / 100)
+    camera.lookAt(-x / 100 - Math.sin(yaw), EYE + look.current.pitch, y / 100 + Math.cos(yaw))
+  })
+
+  return null
+}
+
+function floorCm(event: PointerEvent, camera: { readonly isCamera?: boolean }, el: HTMLCanvasElement, ndc: Vector2, raycaster: Raycaster, plane: Plane, hit: Vector3) {
+  const rect = el.getBoundingClientRect()
+  if (rect.width < 1 || rect.height < 1) return null
+  ndc.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
+  raycaster.setFromCamera(ndc, camera as never)
+  if (!raycaster.ray.intersectPlane(plane, hit)) return null
+  return { x: -hit.x * 100, y: hit.z * 100 }
+}
+
+function furnitureIdAt(object: Object3D | null): string | null {
+  let node: Object3D | null = object
+  while (node) {
+    const id = node.userData?.furnitureId
+    if (typeof id === 'string') return id
+    node = node.parent
+  }
+  return null
+}
+
+function OverviewPointer({
+  room,
+  placed,
+  onWalk,
+  onMove,
+  onHeld,
+}: {
+  room: Room
+  placed: Placed[]
+  onWalk: () => void
+  onMove?: (id: string, x: number, y: number) => void
+  onHeld: (next: { id: string; x: number; y: number } | null) => void
+}) {
   const camera = useThree((state) => state.camera)
   const gl = useThree((state) => state.gl)
+  const scene = useThree((state) => state.scene)
+  const onWalkRef = useRef(onWalk)
+  const onMoveRef = useRef(onMove)
+  const onHeldRef = useRef(onHeld)
+  const roomRef = useRef(room)
+  const placedRef = useRef(placed)
+  onWalkRef.current = onWalk
+  onMoveRef.current = onMove
+  onHeldRef.current = onHeld
+  roomRef.current = room
+  placedRef.current = placed
 
   useEffect(() => {
     const el = gl.domElement
     const euler = new Euler(0, 0, 0, 'YXZ')
-    const right = new Vector3()
-    const lift = new Vector3()
-    let drag: { x: number; y: number; button: number } | null = null
+    const ndc = new Vector2()
+    const raycaster = new Raycaster()
+    const plane = new Plane(new Vector3(0, 1, 0), 0)
+    const hit = new Vector3()
+    let look: { x: number; y: number } | null = null
+    let hold: { id: string; grabX: number; grabY: number; x: number; y: number; originX: number; originY: number } | null = null
 
+    const enter = () => {
+      onWalkRef.current()
+      void Promise.resolve(document.documentElement.requestPointerLock?.() as void | Promise<void>).catch(() => {})
+    }
+    const pickId = (event: PointerEvent) => {
+      const rect = el.getBoundingClientRect()
+      if (rect.width < 1 || rect.height < 1) return null
+      ndc.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
+      raycaster.setFromCamera(ndc, camera)
+      const hits = raycaster.intersectObjects(scene.children, true)
+      for (const entry of hits) {
+        const id = furnitureIdAt(entry.object)
+        if (id) return id
+      }
+      return null
+    }
     const down = (event: PointerEvent) => {
-      if (event.button !== 0 && event.button !== 2) return
+      if (event.button === 2) {
+        event.preventDefault()
+        enter()
+        return
+      }
+      if (event.button !== 0) return
+      const id = pickId(event)
+      const item = id ? placedRef.current.find((piece) => piece.id === id) : undefined
+      const spot = item ? floorCm(event, camera, el, ndc, raycaster, plane, hit) : null
+      if (item && spot) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        hold = {
+          id: item.id,
+          grabX: spot.x - item.x,
+          grabY: spot.y - item.y,
+          x: item.x,
+          y: item.y,
+          originX: item.x,
+          originY: item.y,
+        }
+        look = null
+        onHeldRef.current({ id: item.id, x: item.x, y: item.y })
+        el.style.cursor = 'grabbing'
+        el.setPointerCapture(event.pointerId)
+        return
+      }
       euler.setFromQuaternion(camera.quaternion, 'YXZ')
-      drag = { x: event.clientX, y: event.clientY, button: event.button }
+      look = { x: event.clientX, y: event.clientY }
       el.setPointerCapture(event.pointerId)
     }
     const move = (event: PointerEvent) => {
-      if (!drag) return
-      const dx = event.clientX - drag.x
-      const dy = event.clientY - drag.y
-      drag.x = event.clientX
-      drag.y = event.clientY
-      if (drag.button === 0) {
-        euler.y += dx * 0.005
-        euler.x = Math.max(-1.35, Math.min(1.35, euler.x + dy * 0.005))
-        euler.z = 0
-        camera.quaternion.setFromEuler(euler)
+      if (hold) {
+        const item = placedRef.current.find((piece) => piece.id === hold!.id)
+        const spot = floorCm(event, camera, el, ndc, raycaster, plane, hit)
+        if (!item || !spot) return
+        const next = { ...item, x: Math.round(spot.x - hold.grabX), y: Math.round(spot.y - hold.grabY) }
+        if (!isInside(next, roomRef.current)) return
+        hold.x = next.x
+        hold.y = next.y
+        onHeldRef.current({ id: hold.id, x: next.x, y: next.y })
         return
       }
-      camera.updateMatrixWorld()
-      right.setFromMatrixColumn(camera.matrixWorld, 0)
-      lift.setFromMatrixColumn(camera.matrixWorld, 1)
-      const step = 1 / Math.max(camera.zoom, 0.001)
-      camera.position.addScaledVector(right, -dx * step)
-      camera.position.addScaledVector(lift, dy * step)
+      if (!look) {
+        el.style.cursor = pickId(event) ? 'grab' : ''
+        return
+      }
+      const dx = event.clientX - look.x
+      const dy = event.clientY - look.y
+      look.x = event.clientX
+      look.y = event.clientY
+      euler.y += dx * 0.005
+      euler.x = Math.max(-1.35, Math.min(1.35, euler.x + dy * 0.005))
+      euler.z = 0
+      camera.quaternion.setFromEuler(euler)
     }
     const end = (event: PointerEvent) => {
       if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId)
-      drag = null
+      const drop = hold
+      hold = null
+      look = null
+      el.style.cursor = ''
+      onHeldRef.current(null)
+      if (drop && (drop.x !== drop.originX || drop.y !== drop.originY)) onMoveRef.current?.(drop.id, drop.x, drop.y)
+    }
+    const cancelHold = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !hold) return
+      hold = null
+      look = null
+      el.style.cursor = ''
+      onHeldRef.current(null)
     }
     const wheel = (event: WheelEvent) => {
       event.preventDefault()
       camera.zoom = Math.max(4, Math.min(400, camera.zoom * (event.deltaY > 0 ? 0.92 : 1.08)))
       camera.updateProjectionMatrix()
     }
-    const menu = (event: Event) => event.preventDefault()
-    el.addEventListener('pointerdown', down)
+    const menu = (event: Event) => {
+      event.preventDefault()
+      enter()
+    }
+    el.addEventListener('pointerdown', down, true)
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', end)
     el.addEventListener('pointercancel', end)
     el.addEventListener('wheel', wheel, { passive: false })
     el.addEventListener('contextmenu', menu)
+    window.addEventListener('keydown', cancelHold)
     return () => {
-      el.removeEventListener('pointerdown', down)
+      el.style.cursor = ''
+      el.removeEventListener('pointerdown', down, true)
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', end)
       el.removeEventListener('pointercancel', end)
       el.removeEventListener('wheel', wheel)
       el.removeEventListener('contextmenu', menu)
+      window.removeEventListener('keydown', cancelHold)
     }
-  }, [camera, gl])
+  }, [camera, gl, scene])
 
   return null
 }
@@ -217,6 +498,8 @@ function EdgeWall({
   if (!edge || edge.length < 1) return null
   const angle = Math.atan2(edge.dy, edge.dx)
   const boxes = buildEdgeBoxes(room, edge.length, openings, ccw, `e${edgeIndex}`)
+  const z0 = ccw ? -THICK : 0
+  const z1 = ccw ? 0 : THICK
   return (
     <group position={[edge.a.x / 100, 0, edge.a.y / 100]} rotation={[0, -angle, 0]}>
       {boxes.map((box) => (
@@ -227,17 +510,24 @@ function EdgeWall({
           receiveShadow
         >
           <boxGeometry args={[(box.x1 - box.x0) / 100, (box.y1 - box.y0) / 100, (box.z1 - box.z0) / 100]} />
-          <meshStandardMaterial color={box.color} transparent={Boolean(box.glass)} opacity={box.glass ? 0.38 : 1} roughness={box.glass ? 0.05 : 0.78} />
-          {!box.glass && <Edges color="#1a1a1a" threshold={15} />}
+          <meshStandardMaterial
+            color={box.glass ? GLASS : box.color}
+            transparent={Boolean(box.glass)}
+            opacity={box.glass ? 0.28 : 1}
+            roughness={box.glass ? 0.04 : 0.88}
+            metalness={box.glass ? 0.12 : 0}
+          />
         </mesh>
       ))}
+      <mesh position={[edge.length / 200, 0.04, ((z0 + z1) / 2) / 100]} receiveShadow>
+        <boxGeometry args={[edge.length / 100, 0.08, THICK / 100 + 0.02]} />
+        <meshStandardMaterial color={SKIRT} roughness={0.62} />
+      </mesh>
       {openings.filter((opening) => opening.kind === 'door').map((door) => (
         <group key={door.id} position={[door.offset / 100, 0, 0]} rotation={[0, ccw ? -0.55 : 0.55, 0]}>
-          <mesh position={[door.width / 200, Math.min(200, room.height) / 200, 0.02]} castShadow>
-            <boxGeometry args={[door.width / 100, Math.min(200, room.height) / 100, 0.04]} />
-            <meshStandardMaterial color="#fbfbfa" roughness={0.7} />
-            <Edges color="#1a1a1a" threshold={15} />
-          </mesh>
+          <group position={[door.width / 200, 0, 0.02]}>
+            <DoorModel width={door.width / 100} height={Math.min(200, room.height) / 100} />
+          </group>
         </group>
       ))}
     </group>
@@ -288,7 +578,8 @@ function addWindow(
   bar('top', gap.start + inset, gap.top - inset, gap.end - inset, gap.top)
   const center = (gap.start + gap.end) / 2
   bar('mullion', center - 1.1, gap.bottom + inset, center + 1.1, gap.top - inset)
-  addLocal(out, `${key}-glass`, gap.start + inset, gap.bottom + inset, mid - 0.8, gap.end - inset, gap.top - inset, mid + 0.8, '#c5ccc8', true)
+  addLocal(out, `${key}-glass`, gap.start + inset, gap.bottom + inset, mid - 0.8, gap.end - inset, gap.top - inset, mid + 0.8, GLASS, true)
+  addLocal(out, `${key}-sill`, gap.start - 1, gap.bottom - 3, Math.min(z0, z1) - 6, gap.end + 1, gap.bottom + 1, Math.max(z0, z1) + 8, SKIRT)
 }
 
 function addLocal(
@@ -307,198 +598,19 @@ function addLocal(
   out.push({ key, x0, y0, z0, x1, y1, z1, color, glass })
 }
 
-function FurniturePiece({ item }: { item: Placed }) {
+function FurniturePiece({ item, lifted = false }: { item: Placed; lifted?: boolean }) {
+  const radius = Math.max(item.nominalWidth, item.nominalDepth) / 220
   return (
-    <group
-      position={[(item.x + item.w / 2) / 100, 0, (item.y + item.d / 2) / 100]}
-      rotation={[0, (item.rotation * Math.PI) / 180, 0]}
-    >
-      <Model type={item.type} w={item.nominalWidth / 100} d={item.nominalDepth / 100} h={item.h / 100} />
-    </group>
-  )
-}
-
-export function FurnitureModel({ type, w, d, h }: { type: FurnitureType; w: number; d: number; h: number }) {
-  return <Model type={type} w={w} d={d} h={h} />
-}
-
-function Model({ type, w, d, h }: { type: FurnitureType; w: number; d: number; h: number }) {
-  if (type === 'bed') return <Bed w={w} d={d} h={h} />
-  if (type === 'desk') return <Desk w={w} d={d} h={h} />
-  if (type === 'chair') return <Chair w={w} d={d} h={h} />
-  if (type === 'sofa') return <Sofa w={w} d={d} h={h} />
-  if (type === 'table') return <Table w={w} d={d} h={h} />
-  if (type === 'wardrobe') return <Cabinet w={w} d={d} h={h} doors />
-  if (type === 'bookshelf') return <Shelf w={w} d={d} h={h} />
-  if (type === 'dresser') return <Cabinet w={w} d={d} h={h} doors={false} />
-  if (type === 'shower') return <Shower w={w} d={d} h={h} />
-  if (type === 'bathtub') return <Bathtub w={w} d={d} h={h} />
-  if (type === 'sink') return <Sink w={w} d={d} h={h} />
-  if (type === 'toilet') return <Toilet w={w} d={d} h={h} />
-  if (type === 'shoeCabinet') return <ShoeCabinet w={w} d={d} h={h} />
-  return <Cabinet w={w} d={d} h={Math.max(h, 0.2)} doors={false} />
-}
-
-function Box({
-  position,
-  size,
-  color,
-}: {
-  position: [number, number, number]
-  size: [number, number, number]
-  color: string
-}) {
-  return (
-    <mesh position={position} castShadow receiveShadow>
-      <boxGeometry args={size} />
-      <meshStandardMaterial color={color} roughness={0.74} />
-      <Edges color="#1a1a1a" threshold={15} />
-    </mesh>
-  )
-}
-
-function Bed({ w, d, h }: { w: number; d: number; h: number }) {
-  const mattress = Math.min(h * 0.72, 0.38)
-  return (
-    <group>
-      <Box position={[0, mattress / 2, -d * 0.03]} size={[w * 0.96, mattress, d * 0.86]} color="#e7e4dc" />
-      <Box position={[0, h / 2, d / 2 - 0.035]} size={[w, h, 0.07]} color="#f7f7f5" />
-      <Box position={[0, mattress + 0.04, d * 0.28]} size={[w * 0.42, 0.07, d * 0.16]} color="#f3efe6" />
-    </group>
-  )
-}
-
-function Desk({ w, d, h }: { w: number; d: number; h: number }) {
-  const top = 0.04
-  return (
-    <group>
-      <Box position={[0, h - top / 2, 0]} size={[w, top, d]} color="#e2c48f" />
-      <Leg x={-w / 2 + 0.04} z={-d / 2 + 0.04} h={h - top} />
-      <Leg x={w / 2 - 0.04} z={-d / 2 + 0.04} h={h - top} />
-      <Leg x={-w / 2 + 0.04} z={d / 2 - 0.04} h={h - top} />
-      <Leg x={w / 2 - 0.04} z={d / 2 - 0.04} h={h - top} />
-    </group>
-  )
-}
-
-function Leg({ x, z, h }: { x: number; z: number; h: number }) {
-  return <Box position={[x, h / 2, z]} size={[0.04, h, 0.04]} color="#c9a36b" />
-}
-
-function Chair({ w, d, h }: { w: number; d: number; h: number }) {
-  const seat = Math.min(h * 0.48, 0.46)
-  return (
-    <group>
-      <Box position={[0, seat, 0]} size={[w * 0.86, 0.05, d * 0.86]} color="#d7b07a" />
-      <Box position={[0, (seat + h) / 2, d / 2 - 0.03]} size={[w * 0.86, h - seat, 0.045]} color="#efd8b4" />
-      <Leg x={-w / 2 + 0.05} z={-d / 2 + 0.05} h={seat} />
-      <Leg x={w / 2 - 0.05} z={-d / 2 + 0.05} h={seat} />
-      <Leg x={-w / 2 + 0.05} z={d / 2 - 0.05} h={seat} />
-      <Leg x={w / 2 - 0.05} z={d / 2 - 0.05} h={seat} />
-    </group>
-  )
-}
-
-function Sofa({ w, d, h }: { w: number; d: number; h: number }) {
-  return (
-    <group>
-      <Box position={[0, h * 0.22, -d * 0.06]} size={[w * 0.92, h * 0.4, d * 0.62]} color="#d9ddd8" />
-      <Box position={[0, h * 0.48, d / 2 - d * 0.1]} size={[w, h * 0.9, d * 0.18]} color="#ecefeb" />
-      <Box position={[-w / 2 + w * 0.08, h * 0.32, -d * 0.02]} size={[w * 0.12, h * 0.55, d * 0.7]} color="#f4f5f2" />
-      <Box position={[w / 2 - w * 0.08, h * 0.32, -d * 0.02]} size={[w * 0.12, h * 0.55, d * 0.7]} color="#f4f5f2" />
-    </group>
-  )
-}
-
-function Table({ w, d, h }: { w: number; d: number; h: number }) {
-  const top = Math.min(0.04, h * 0.2)
-  return (
-    <group>
-      <Box position={[0, h - top / 2, 0]} size={[w, top, d]} color="#edd8b6" />
-      <Leg x={-w / 2 + 0.05} z={-d / 2 + 0.05} h={h - top} />
-      <Leg x={w / 2 - 0.05} z={-d / 2 + 0.05} h={h - top} />
-      <Leg x={-w / 2 + 0.05} z={d / 2 - 0.05} h={h - top} />
-      <Leg x={w / 2 - 0.05} z={d / 2 - 0.05} h={h - top} />
-    </group>
-  )
-}
-
-function Cabinet({ w, d, h, doors }: { w: number; d: number; h: number; doors: boolean }) {
-  return (
-    <group>
-      <Box position={[0, h / 2, 0]} size={[w, h, d]} color={doors ? '#f4f1ea' : '#f0e4d0'} />
-      {doors && <Box position={[0, h / 2, -d / 2 + 0.01]} size={[0.012, h * 0.86, 0.012]} color="#1a1a1a" />}
-      {!doors && (
-        <>
-          <Box position={[0, h * 0.66, -d / 2 + 0.008]} size={[w * 0.84, 0.012, 0.012]} color="#1a1a1a" />
-          <Box position={[0, h * 0.33, -d / 2 + 0.008]} size={[w * 0.84, 0.012, 0.012]} color="#1a1a1a" />
-        </>
+    <group position={[(item.x + item.w / 2) / 100, 0, (item.y + item.d / 2) / 100]} userData={{ furnitureId: item.id }}>
+      {lifted && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+          <circleGeometry args={[radius, 24]} />
+          <meshBasicMaterial color="#1c1c1c" opacity={0.2} transparent />
+        </mesh>
       )}
-    </group>
-  )
-}
-
-function Shower({ w, d, h }: { w: number; d: number; h: number }) {
-  const wall = 0.02
-  return (
-    <group>
-      <Box position={[0, 0.04, 0]} size={[w, 0.08, d]} color="#e7eef1" />
-      <Box position={[-w / 2 + wall / 2, h / 2, 0]} size={[wall, h, d]} color="#d5e4ea" />
-      <Box position={[0, h / 2, d / 2 - wall / 2]} size={[w, h, wall]} color="#d5e4ea" />
-      <Box position={[w / 2 - 0.05, h * 0.72, d / 2 - 0.08]} size={[0.05, 0.08, 0.06]} color="#b7c3c8" />
-    </group>
-  )
-}
-
-function Bathtub({ w, d, h }: { w: number; d: number; h: number }) {
-  return (
-    <group>
-      <Box position={[0, h * 0.42, 0]} size={[w, h * 0.84, d]} color="#f7fbfc" />
-      <Box position={[0, h * 0.7, 0]} size={[w * 0.86, h * 0.22, d * 0.7]} color="#d7e7ee" />
-    </group>
-  )
-}
-
-function Sink({ w, d, h }: { w: number; d: number; h: number }) {
-  return (
-    <group>
-      <Box position={[0, h * 0.38, 0]} size={[w, h * 0.76, d]} color="#e7eef2" />
-      <Box position={[0, h * 0.8, -d * 0.02]} size={[w * 0.52, 0.05, d * 0.42]} color="#f7fbfc" />
-      <Box position={[0, h * 0.92, d * 0.12]} size={[0.035, h * 0.12, 0.035]} color="#b7c3c8" />
-    </group>
-  )
-}
-
-function Toilet({ w, d, h }: { w: number; d: number; h: number }) {
-  return (
-    <group>
-      <Box position={[0, h * 0.52, d * 0.22]} size={[w * 0.68, h * 0.62, d * 0.28]} color="#f4f7f8" />
-      <Box position={[0, h * 0.26, -d * 0.1]} size={[w * 0.78, h * 0.32, d * 0.52]} color="#f7fbfc" />
-      <Box position={[0, h * 0.44, -d * 0.1]} size={[w * 0.82, 0.03, d * 0.48]} color="#e7eef1" />
-    </group>
-  )
-}
-
-function ShoeCabinet({ w, d, h }: { w: number; d: number; h: number }) {
-  return (
-    <group>
-      <Box position={[0, h / 2, 0]} size={[w, h, d]} color="#efe6d6" />
-      <Box position={[0, h * 0.66, -d / 2 + 0.008]} size={[w * 0.86, 0.012, 0.012]} color="#1a1a1a" />
-      <Box position={[0, h * 0.33, -d / 2 + 0.008]} size={[w * 0.86, 0.012, 0.012]} color="#1a1a1a" />
-    </group>
-  )
-}
-
-function Shelf({ w, d, h }: { w: number; d: number; h: number }) {
-  const shelves = [0.08, 0.32, 0.56, 0.8]
-  return (
-    <group>
-      <Box position={[0, h / 2, d / 2 - 0.02]} size={[w, h, 0.04]} color="#c9a36b" />
-      <Box position={[-w / 2 + 0.02, h / 2, 0]} size={[0.04, h, d]} color="#e2c48f" />
-      <Box position={[w / 2 - 0.02, h / 2, 0]} size={[0.04, h, d]} color="#e2c48f" />
-      {shelves.map((ratio) => (
-        <Box key={ratio} position={[0, h * ratio, 0]} size={[w - 0.06, 0.025, d * 0.9]} color="#f3e6cf" />
-      ))}
+      <group position={[0, lifted ? 0.16 : 0, 0]} rotation={[0, (item.rotation * Math.PI) / 180, 0]}>
+        <FurnitureModel type={item.type} w={item.nominalWidth / 100} d={item.nominalDepth / 100} h={item.h / 100} />
+      </group>
     </group>
   )
 }

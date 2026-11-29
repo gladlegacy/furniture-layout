@@ -3,8 +3,9 @@ import { nextWindowSize } from './pictureWindow.ts'
 import { buildLayouts, sceneForChoice } from './roomLayouts.ts'
 import { generateAll, solve, validate } from './generate.ts'
 import { measureRoom } from './dimensions.ts'
+import { lightsFromOpenings, sunBands, sunPosition, windowFacesSun } from './sunlight.ts'
 import { setEdgeLength } from './shapeEdit.ts'
-import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, doorSwingPoints, generateUnitPlans, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openSharedWall, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
+import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, doorSwingPoints, generateUnitPlans, livingCorridorPair, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openLivingCorridorWalls, openSharedWall, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, sharedSpan, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
 import { largestEmpty } from './openArea.ts'
 import { boundsOf, rectangleOutline, slideOpening } from './polygon.ts'
 import { createSample } from '../sample.ts'
@@ -140,6 +141,11 @@ for (const plan of unit.plans) {
     assert(room.w * room.d <= master.w * master.d, `${plan.label} 큰방`)
   }
   assert(living.window !== null, `${plan.label} 거실 창`)
+  for (const hall of plan.rooms.filter((room) => room.kind === 'corridor')) {
+    if (!sharedSpan(living, hall)) continue
+    const open = (plan.passages ?? []).some((item) => livingCorridorPair(living, hall) && ((item.a === living.id && item.b === hall.id) || (item.a === hall.id && item.b === living.id)))
+    assert(open, `${plan.label} 거실과 복도 사이 벽`)
+  }
   const covered = plan.rooms.reduce((sum, room) => sum + room.w * room.d, 0)
   assert(covered === 1180 * 775, `${plan.label} 면적 ${covered}`)
   for (let i = 0; i < plan.rooms.length; i++) {
@@ -267,6 +273,10 @@ const addedRoom = addedSpace?.rooms.find((room) => room.id === addedSpace.id)
 const clearOfRooms = addedRoom !== undefined && addedSpace!.rooms.every((room) => room.id === addedRoom.id || room.x + room.w <= addedRoom.x + 0.5 || addedRoom.x + addedRoom.w <= room.x + 0.5 || room.y + room.d <= addedRoom.y + 0.5 || addedRoom.y + addedRoom.d <= room.y + 0.5)
 assert(addedSpace !== null && addedRoom?.kind === 'bathroom' && addedRoom.name === '화장실' && clearOfRooms, '빈 자리에 화장실을 놓음')
 assert(addUnitSpace([joinedLiving], 'bedroom', 200, 150) === null, '칸 안에는 공간을 새로 놓지 않음')
+const hallNextToLiving: UnitRoom = { id: 'hall', kind: 'corridor', name: '복도', x: 0, y: 300, w: 400, d: 110, door: { wall: 'south', offset: 80, width: 90 }, window: null }
+const autoHall = openLivingCorridorWalls([joinedLiving, hallNextToLiving], [])
+assert(autoHall.passages.length === 1 && autoHall.passages[0]?.a === 'living' && autoHall.passages[0]?.b === 'hall', '거실과 복도가 맞닿으면 벽을 없앰')
+assert(closeSharedWall(autoHall.rooms, autoHall.passages, 'living', 'hall') === null, '거실과 복도 사이 벽은 다시 넣지 않음')
 const closed = closeSharedWall(opened!.rooms, opened!.passages, 'living', 'kitchen')
 assert(closed !== null && passageSpans(closed.rooms, closed.passages).length === 0, '없앤 벽을 다시 넣음')
 const reopened = openSharedWall(closed!.rooms, closed!.passages, 'living', 'kitchen')
@@ -337,4 +347,13 @@ const bent = setEdgeLength({
   room: { height: 250, outline: [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 120 }, { x: 180, y: 120 }, { x: 180, y: 220 }, { x: 0, y: 220 }] },
 }, 2, 160)
 assert(Math.abs((bent.room.outline[3]?.x ?? 0) - 140) < 0.1 && Math.abs((bent.room.outline[3]?.y ?? 0) - 120) < 0.1, '가로 벽 하나의 길이')
+const southSun = sunPosition(0, 0, 10, 'south')
+assert(southSun[2] < 0 && southSun[1] > 0, '남쪽 햇살은 남쪽 하늘')
+const eastSun = sunPosition(0, 0, 10, 'east')
+assert(eastSun[0] > 0, '동쪽 햇살은 +x')
+assert(windowFacesSun(0, -1, 'south') && !windowFacesSun(0, -1, 'north'), '남쪽 창은 남쪽 햇살을 받음')
+assert(sunBands(0, 0, 400, 300, 'south')[0]?.y === 0, '남쪽 채광 띠는 남쪽 벽')
+assert(sunBands(0, 0, 400, 300, 'east').some((band) => band.x > 200), '동쪽 채광 띠는 동쪽 벽')
+const sampleLights = lightsFromOpenings(createSample().room, createSample().openings.filter((item) => item.kind === 'window'))
+assert(sampleLights.length > 0, '가구 배치 창에서 채광을 만듦')
 console.log('selfCheck ok')

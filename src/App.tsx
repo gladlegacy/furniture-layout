@@ -13,6 +13,7 @@ import { toggleSceneWindow } from './layout/pictureWindow.ts'
 import { buildLayouts, choiceNote, type RoomFocus, type RoomFurnishing, type ShownLayout } from './layout/roomLayouts.ts'
 import { deleteOutlineVertex, insertOutlinePoint, moveOutlineVertex, resizeRoom, setEdgeLength } from './layout/shapeEdit.ts'
 import { copyScene, createSample } from './sample.ts'
+import { DEFAULT_SUN, type SunWay } from './layout/sunlight.ts'
 import type { Scene } from './types.ts'
 import { GOAL_LABEL, uid } from './types.ts'
 
@@ -47,6 +48,7 @@ export default function App() {
   const [furnishings, setFurnishings] = useState<Record<string, RoomFurnishing>>({})
   const [layoutId, setLayoutId] = useState('sleep')
   const [resetKey, setResetKey] = useState(0)
+  const [sunWay, setSunWay] = useState<SunWay>(DEFAULT_SUN)
   const [tool, setTool] = useState<ShapeTool | null>(null)
   const [pinned, setPinned] = useState<ShownLayout[] | null>(null)
   const [entries, setEntries] = useState<InventoryEntry[]>(() => loadInventory())
@@ -147,9 +149,8 @@ export default function App() {
         )}
         <div className="brand">
           <svg className="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
-            <rect x="1.5" y="1.5" width="25" height="25" rx="6" fill="none" stroke="#3a4452" strokeWidth="1.4" />
-            <path d="M8 20.5V8.5H20.5" fill="none" stroke="#3a4452" strokeWidth="1.4" />
-            <circle cx="8" cy="20.5" r="1.7" fill="#5c7cfa" />
+            <rect x="2" y="2" width="24" height="24" fill="none" stroke="#171717" strokeWidth="1.6" />
+            <path d="M8 20V8H20" fill="none" stroke="#171717" strokeWidth="1.6" />
           </svg>
           <span className="brand-name">가구배치</span>
         </div>
@@ -261,11 +262,18 @@ export default function App() {
                 placed={activeLayout?.result.ok ? activeLayout.result.placed : []}
                 resetKey={resetKey}
                 onReset={() => setResetKey((value) => value + 1)}
+                sunWay={sunWay}
+                onSunWay={setSunWay}
+                onMoveFurniture={(id, x, y) => {
+                  const current = activeLayout?.result.placed ?? []
+                  patchLayout(activeLayout?.id ?? layoutId, current.map((item) => (item.id === id ? { ...item, x, y } : item)))
+                }}
               />
               <FloorPlan2D
                 room={draft.room}
                 openings={draft.openings}
                 layout={sameOutline ? activeLayout?.result ?? null : null}
+                sunWay={sunWay}
                 tool={tool}
                 onUndo={undoPlan}
                 onRedo={redoPlan}
@@ -331,7 +339,7 @@ export default function App() {
         </div>
       </div>
       <div style={{ display: mode === 'unit' ? undefined : 'none' }}>
-        <UnitWorkspace entries={entries} onEntries={persist} onOpenRoom={openRoom} furnishings={furnishings} live={mode === 'unit'} />
+        <UnitWorkspace entries={entries} onEntries={persist} onOpenRoom={openRoom} furnishings={furnishings} onFurnishings={setFurnishings} live={mode === 'unit'} />
       </div>
         </>
       )}

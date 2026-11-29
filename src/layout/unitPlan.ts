@@ -755,7 +755,9 @@ export function generateUnitPlans(program: UnitProgram): UnitResult {
   const plans = schemesFor(local, limits).flatMap((scheme) => {
     const built = realizeScheme(scheme, genW, genD)
     if (!built) return []
-    return [{ ...built, rooms: built.rooms.map((room) => rotateRoom(room, entrance, width, depth)) }]
+    const rotated = built.rooms.map((room) => rotateRoom(room, entrance, width, depth))
+    const opened = openLivingCorridorWalls(rotated, built.passages ?? [])
+    return [{ ...built, rooms: opened.rooms, passages: opened.passages }]
   })
   if (plans.length === 0) {
     return {
@@ -1623,6 +1625,41 @@ export function addUnitSpace(rooms: UnitRoom[], kind: UnitRoomKind, x: number, y
   return { id, rooms: shiftToOrigin([...rooms, draft]) }
 }
 
+export function livingCorridorPair(a: UnitRoom, b: UnitRoom): boolean {
+  return (a.kind === 'living' && b.kind === 'corridor') || (a.kind === 'corridor' && b.kind === 'living')
+}
+
+export function openLivingCorridorWalls(rooms: UnitRoom[], passages: UnitPassage[]): { rooms: UnitRoom[]; passages: UnitPassage[] } {
+  let nextRooms = rooms
+  let nextPassages = passages
+  for (let i = 0; i < nextRooms.length; i++) {
+    for (let j = i + 1; j < nextRooms.length; j++) {
+      const a = nextRooms[i]!
+      const b = nextRooms[j]!
+      if (!livingCorridorPair(a, b)) continue
+      const span = sharedSpan(a, b)
+      if (!span) continue
+      const exists = nextPassages.some((item) => (item.a === a.id && item.b === b.id) || (item.a === b.id && item.b === a.id))
+      if (!exists) {
+        if (nextPassages === passages) nextPassages = [...passages]
+        nextPassages.push({ a: a.id, b: b.id })
+      }
+      const strippedA = withoutOpening(a, span, false)
+      const strippedB = withoutOpening(b, span, false)
+      if (strippedA === a && strippedB === b) continue
+      nextRooms = nextRooms.map((item) => (item.id === a.id ? strippedA : item.id === b.id ? strippedB : item))
+    }
+  }
+  return { rooms: nextRooms, passages: nextPassages }
+}
+
+export function withLivingCorridorOpen(plan: UnitPlan): UnitPlan {
+  const current = plan.passages ?? []
+  const opened = openLivingCorridorWalls(plan.rooms, current)
+  if (opened.rooms === plan.rooms && opened.passages === current) return plan
+  return { ...plan, rooms: opened.rooms, passages: opened.passages }
+}
+
 export function openSharedWall(
   rooms: UnitRoom[],
   passages: UnitPassage[],
@@ -1647,6 +1684,9 @@ export function closeSharedWall(
   roomId: string,
   neighborId: string,
 ): { rooms: UnitRoom[]; passages: UnitPassage[] } | null {
+  const room = rooms.find((item) => item.id === roomId)
+  const other = rooms.find((item) => item.id === neighborId)
+  if (room && other && livingCorridorPair(room, other)) return null
   const next = passages.filter((item) => !((item.a === roomId && item.b === neighborId) || (item.a === neighborId && item.b === roomId)))
   if (next.length === passages.length) return null
   return { rooms, passages: next }

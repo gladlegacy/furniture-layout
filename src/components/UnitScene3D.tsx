@@ -1,25 +1,36 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Edges, OrbitControls } from '@react-three/drei'
-import { NoToneMapping, type OrthographicCamera } from 'three'
-import { passageSpans, roomDoors, type OpenSpan, type UnitPlan, type UnitRoom, type UnitRoomKind } from '../layout/unitPlan.ts'
+import { OrbitControls } from '@react-three/drei'
+import { NoToneMapping, Plane, Raycaster, Vector2, Vector3, type Object3D, type OrthographicCamera } from 'three'
+import { passageSpans, roomDoors, type OpenSpan, type UnitPlan, type UnitRoom } from '../layout/unitPlan.ts'
 import type { FurnitureType, Placed, Wall } from '../types.ts'
 import { DEFAULT_SIZE } from '../types.ts'
-import { FurnitureModel } from './RoomScene3D.tsx'
+import { ceilingsFromRooms, lightsFromUnitRooms, type SunWay } from '../layout/sunlight.ts'
+import { Daylight } from './Daylight.tsx'
+import { DoorModel, FurnitureModel } from './Furniture3D.tsx'
+import { GLASS, SKIRT, WALL_PAINT, tileFloorMap, woodFloorMap } from './sceneMaterials.ts'
+import { SunControls } from './SunControls.tsx'
 
 const HEIGHT = 2.5
 const THICK = 0.12
 const DOOR_HEIGHT = 2
 
-const FLOOR: Record<UnitRoomKind, string> = {
-  bedroom: '#e6dcc8',
-  bathroom: '#d5ddd6',
-  living: '#e4e7d4',
-  entrance: '#ead9be',
-  corridor: '#f3efe6',
-  kitchen: '#ead7c2',
-  utility: '#e4d8c6',
-  dress: '#ddd4c6',
+function KindFloor({ room }: { room: UnitRoom }) {
+  const wet = room.kind === 'bathroom' || room.kind === 'utility'
+  const map = useMemo(
+    () => (wet ? tileFloorMap(room.w / 42, room.d / 42) : woodFloorMap(room.w / 70, room.d / 16)),
+    [room.d, room.w, wet],
+  )
+  return (
+    <mesh
+      rotation={[-Math.PI / 2, 0, 0]}
+      position={[(room.x + room.w / 2) / 100, 0.004, (room.y + room.d / 2) / 100]}
+      receiveShadow
+    >
+      <planeGeometry args={[room.w / 100, room.d / 100]} />
+      <meshStandardMaterial map={map} roughness={wet ? 0.28 : 0.78} />
+    </mesh>
+  )
 }
 
 type Hole = {
@@ -48,6 +59,8 @@ type Piece = {
 
 type PieceModel = {
   id: string
+  roomId: string
+  itemId: string
   type: FurnitureType
   w: number
   d: number
@@ -55,6 +68,17 @@ type PieceModel = {
   rot: number
   x: number
   z: number
+  roomX: number
+  roomY: number
+  roomW: number
+  roomD: number
+  localX: number
+  localY: number
+  boxW: number
+  boxD: number
+  nomW: number
+  nomD: number
+  hCm: number
 }
 
 function quant(value: number): number {
@@ -160,21 +184,46 @@ function furnitureFor(room: UnitRoom): PieceModel | null {
   if (w > maxW || d > maxD) {
     if (d <= maxW && w <= maxD) {
       rot = 90
-      const swap = w
-      w = d
-      d = swap
     } else {
       const scale = Math.min(maxW / w, maxD / d)
       w *= scale
       d *= scale
     }
   }
-  return { id: `${room.id}-stock`, type, w, d, h, rot, x: (room.x + room.w / 2) / 100, z: (room.y + room.d / 2) / 100 }
+  const boxW = (rot === 90 ? d : w) * 100
+  const boxD = (rot === 90 ? w : d) * 100
+  const localX = (room.w - boxW) / 2
+  const localY = (room.d - boxD) / 2
+  return {
+    id: `${room.id}-stock`,
+    roomId: room.id,
+    itemId: 'stock',
+    type,
+    w,
+    d,
+    h,
+    rot,
+    x: (room.x + localX + boxW / 2) / 100,
+    z: (room.y + localY + boxD / 2) / 100,
+    roomX: room.x,
+    roomY: room.y,
+    roomW: room.w,
+    roomD: room.d,
+    localX,
+    localY,
+    boxW,
+    boxD,
+    nomW: w * 100,
+    nomD: d * 100,
+    hCm: source.height,
+  }
 }
 
 function placedPiece(room: UnitRoom, item: Placed): PieceModel {
   return {
     id: `${room.id}-${item.id}`,
+    roomId: room.id,
+    itemId: item.id,
     type: item.type,
     w: item.nominalWidth / 100,
     d: item.nominalDepth / 100,
@@ -182,6 +231,17 @@ function placedPiece(room: UnitRoom, item: Placed): PieceModel {
     rot: item.rotation,
     x: (room.x + item.x + item.w / 2) / 100,
     z: (room.y + item.y + item.d / 2) / 100,
+    roomX: room.x,
+    roomY: room.y,
+    roomW: room.w,
+    roomD: room.d,
+    localX: item.x,
+    localY: item.y,
+    boxW: item.w,
+    boxD: item.d,
+    nomW: item.nominalWidth,
+    nomD: item.nominalDepth,
+    hCm: item.h,
   }
 }
 
@@ -215,8 +275,13 @@ function Solid({
   return (
     <mesh position={position} castShadow={!glass} receiveShadow>
       <boxGeometry args={size} />
-      <meshStandardMaterial color={color} transparent={glass} opacity={glass ? 0.42 : 1} roughness={glass ? 0.05 : 0.78} />
-      {!glass && <Edges color="#1a1a1a" threshold={15} />}
+      <meshStandardMaterial
+        color={glass ? GLASS : color}
+        transparent={glass}
+        opacity={glass ? 0.28 : 1}
+        roughness={glass ? 0.04 : 0.88}
+        metalness={glass ? 0.12 : 0}
+      />
     </mesh>
   )
 }
@@ -243,11 +308,12 @@ function DoorLeaf({
   const hinge: [number, number, number] = axis === 'x' ? [hingeAt, 0, fixed] : [fixed, 0, hingeAt]
   return (
     <group position={hinge} rotation={[0, theta || 0.65, 0]}>
-      <mesh position={axis === 'x' ? [sign * span / 2, DOOR_HEIGHT / 2, 0.03 * into] : [0.03 * into, DOOR_HEIGHT / 2, sign * span / 2]} castShadow>
-        <boxGeometry args={axis === 'x' ? [span * 0.96, DOOR_HEIGHT, 0.04] : [0.04, DOOR_HEIGHT, span * 0.96]} />
-        <meshStandardMaterial color="#f7f4ee" roughness={0.7} />
-        <Edges color="#1a1a1a" threshold={15} />
-      </mesh>
+      <group
+        position={axis === 'x' ? [sign * span / 2, 0, 0.03 * into] : [0.03 * into, 0, sign * span / 2]}
+        rotation={axis === 'z' ? [0, Math.PI / 2, 0] : undefined}
+      >
+        <DoorModel width={span} height={DOOR_HEIGHT} />
+      </group>
     </group>
   )
 }
@@ -255,12 +321,19 @@ function DoorLeaf({
 function WallPiece({ piece }: { piece: Piece }) {
   const { axis, fixed, from, to, hole } = piece
   if (hole?.kind === 'open') return null
-  if (!hole) return <Solid axis={axis} fixed={fixed} from={from} to={to} y0={0} y1={HEIGHT} color="#fbfbfa" />
+  if (!hole) {
+    return (
+      <group>
+        <Solid axis={axis} fixed={fixed} from={from} to={to} y0={0.08} y1={HEIGHT} color={WALL_PAINT} />
+        <Solid axis={axis} fixed={fixed} from={from} to={to} y0={0} y1={0.08} color={SKIRT} />
+      </group>
+    )
+  }
   return (
     <group>
-      {hole.y0 > 0.03 && <Solid axis={axis} fixed={fixed} from={from} to={to} y0={0} y1={hole.y0} color="#fbfbfa" />}
-      {HEIGHT - hole.y1 > 0.03 && <Solid axis={axis} fixed={fixed} from={from} to={to} y0={hole.y1} y1={HEIGHT} color="#fbfbfa" />}
-      {hole.kind === 'window' && <Solid axis={axis} fixed={fixed} from={from} to={to} y0={hole.y0} y1={hole.y1} color="#c5ccc8" glass />}
+      {hole.y0 > 0.03 && <Solid axis={axis} fixed={fixed} from={from} to={to} y0={0} y1={hole.y0} color={hole.kind === 'window' ? SKIRT : WALL_PAINT} />}
+      {HEIGHT - hole.y1 > 0.03 && <Solid axis={axis} fixed={fixed} from={from} to={to} y0={hole.y1} y1={HEIGHT} color={WALL_PAINT} />}
+      {hole.kind === 'window' && <Solid axis={axis} fixed={fixed} from={from} to={to} y0={hole.y0} y1={hole.y1} color={GLASS} glass />}
       {hole.kind === 'door' && <DoorLeaf axis={axis} fixed={fixed} from={from} to={to} hingeEnd={hole.hingeEnd} into={hole.into} />}
     </group>
   )
@@ -463,6 +536,216 @@ function Walker({
   return null
 }
 
+function WalkClick({ rooms, onWalk }: { rooms: UnitRoom[]; onWalk: (room: UnitRoom) => void }) {
+  const camera = useThree((state) => state.camera)
+  const gl = useThree((state) => state.gl)
+  const roomsRef = useRef(rooms)
+  const onWalkRef = useRef(onWalk)
+  roomsRef.current = rooms
+  onWalkRef.current = onWalk
+
+  useEffect(() => {
+    const el = gl.domElement
+    const plane = new Plane(new Vector3(0, 1, 0), 0)
+    const hit = new Vector3()
+    const ndc = new Vector2()
+    const raycaster = new Raycaster()
+    const pick = (event: MouseEvent) => {
+      if ('button' in event && event.button !== 2 && event.type !== 'contextmenu') return
+      event.preventDefault()
+      const list = roomsRef.current
+      if (list.length === 0) return
+      const rect = el.getBoundingClientRect()
+      ndc.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
+      raycaster.setFromCamera(ndc, camera)
+      const fallback = list.reduce((best, item) => (item.w * item.d > best.w * best.d ? item : best), list[0]!)
+      if (!raycaster.ray.intersectPlane(plane, hit)) {
+        onWalkRef.current(fallback)
+        return
+      }
+      const x = -hit.x
+      const z = hit.z
+      const room =
+        list.find(
+          (item) => x >= item.x / 100 && x <= (item.x + item.w) / 100 && z >= item.y / 100 && z <= (item.y + item.d) / 100,
+        ) ?? fallback
+      onWalkRef.current(room)
+    }
+    el.addEventListener('pointerdown', pick, true)
+    el.addEventListener('contextmenu', pick, true)
+    return () => {
+      el.removeEventListener('pointerdown', pick, true)
+      el.removeEventListener('contextmenu', pick, true)
+    }
+  }, [camera, gl])
+
+  return null
+}
+
+function furnitureIdAt(object: Object3D | null): string | null {
+  let node: Object3D | null = object
+  while (node) {
+    const id = node.userData?.furnitureId
+    if (typeof id === 'string') return id
+    node = node.parent
+  }
+  return null
+}
+
+function floorCm(event: PointerEvent, camera: { readonly isCamera?: boolean }, el: HTMLCanvasElement, ndc: Vector2, raycaster: Raycaster, plane: Plane, hit: Vector3) {
+  const rect = el.getBoundingClientRect()
+  if (rect.width < 1 || rect.height < 1) return null
+  ndc.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
+  raycaster.setFromCamera(ndc, camera as never)
+  if (!raycaster.ray.intersectPlane(plane, hit)) return null
+  return { x: -hit.x * 100, y: hit.z * 100 }
+}
+
+function FurnitureHold({
+  pieces,
+  onMove,
+  onHeld,
+}: {
+  pieces: PieceModel[]
+  onMove?: (roomId: string, itemId: string, x: number, y: number, seed: Placed) => void
+  onHeld: (next: { id: string; localX: number; localY: number } | null) => void
+}) {
+  const camera = useThree((state) => state.camera)
+  const gl = useThree((state) => state.gl)
+  const scene = useThree((state) => state.scene)
+  const controls = useThree((state) => state.controls) as { enabled: boolean } | null
+  const piecesRef = useRef(pieces)
+  const onMoveRef = useRef(onMove)
+  const onHeldRef = useRef(onHeld)
+  const controlsRef = useRef(controls)
+  piecesRef.current = pieces
+  onMoveRef.current = onMove
+  onHeldRef.current = onHeld
+  controlsRef.current = controls
+
+  useEffect(() => {
+    const el = gl.domElement
+    const ndc = new Vector2()
+    const raycaster = new Raycaster()
+    const plane = new Plane(new Vector3(0, 1, 0), 0)
+    const hit = new Vector3()
+    let hold: { id: string; grabX: number; grabY: number; localX: number; localY: number; originX: number; originY: number } | null = null
+
+    const seedOf = (piece: PieceModel, x: number, y: number): Placed => ({
+      id: piece.itemId,
+      type: piece.type,
+      x,
+      y,
+      w: piece.boxW,
+      d: piece.boxD,
+      h: piece.hCm,
+      rotation: piece.rot,
+      nominalWidth: piece.nomW,
+      nominalDepth: piece.nomD,
+    })
+    const pickId = (event: PointerEvent) => {
+      const rect = el.getBoundingClientRect()
+      if (rect.width < 1 || rect.height < 1) return null
+      ndc.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
+      raycaster.setFromCamera(ndc, camera)
+      const hits = raycaster.intersectObjects(scene.children, true)
+      for (const entry of hits) {
+        const id = furnitureIdAt(entry.object)
+        if (id) return id
+      }
+      return null
+    }
+    const down = (event: PointerEvent) => {
+      if (event.button !== 0) return
+      const id = pickId(event)
+      const piece = id ? piecesRef.current.find((item) => item.id === id) : undefined
+      const spot = piece ? floorCm(event, camera, el, ndc, raycaster, plane, hit) : null
+      if (!piece || !spot) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      hold = {
+        id: piece.id,
+        grabX: spot.x - (piece.roomX + piece.localX),
+        grabY: spot.y - (piece.roomY + piece.localY),
+        localX: piece.localX,
+        localY: piece.localY,
+        originX: piece.localX,
+        originY: piece.localY,
+      }
+      if (controlsRef.current) controlsRef.current.enabled = false
+      onHeldRef.current({ id: piece.id, localX: piece.localX, localY: piece.localY })
+      el.style.cursor = 'grabbing'
+      el.setPointerCapture(event.pointerId)
+    }
+    const move = (event: PointerEvent) => {
+      if (!hold) {
+        el.style.cursor = pickId(event) ? 'grab' : ''
+        return
+      }
+      const piece = piecesRef.current.find((item) => item.id === hold!.id)
+      const spot = floorCm(event, camera, el, ndc, raycaster, plane, hit)
+      if (!piece || !spot) return
+      const localX = Math.max(0, Math.min(piece.roomW - piece.boxW, Math.round(spot.x - piece.roomX - hold.grabX)))
+      const localY = Math.max(0, Math.min(piece.roomD - piece.boxD, Math.round(spot.y - piece.roomY - hold.grabY)))
+      hold.localX = localX
+      hold.localY = localY
+      onHeldRef.current({ id: hold.id, localX, localY })
+    }
+    const end = (event: PointerEvent) => {
+      if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId)
+      if (controlsRef.current) controlsRef.current.enabled = true
+      const drop = hold
+      hold = null
+      el.style.cursor = ''
+      onHeldRef.current(null)
+      if (!drop || (drop.localX === drop.originX && drop.localY === drop.originY)) return
+      const piece = piecesRef.current.find((item) => item.id === drop.id)
+      if (!piece) return
+      onMoveRef.current?.(piece.roomId, piece.itemId, drop.localX, drop.localY, seedOf(piece, drop.localX, drop.localY))
+    }
+    const cancelHold = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !hold) return
+      hold = null
+      if (controlsRef.current) controlsRef.current.enabled = true
+      el.style.cursor = ''
+      onHeldRef.current(null)
+    }
+    el.addEventListener('pointerdown', down, true)
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', end)
+    el.addEventListener('pointercancel', end)
+    window.addEventListener('keydown', cancelHold)
+    return () => {
+      el.style.cursor = ''
+      if (controlsRef.current) controlsRef.current.enabled = true
+      el.removeEventListener('pointerdown', down, true)
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', end)
+      el.removeEventListener('pointercancel', end)
+      window.removeEventListener('keydown', cancelHold)
+    }
+  }, [camera, gl, scene])
+
+  return null
+}
+
+function UnitFurniture({ item, lifted = false }: { item: PieceModel; lifted?: boolean }) {
+  const radius = Math.max(item.w, item.d) / 2.2
+  return (
+    <group position={[item.x, 0, item.z]} userData={{ furnitureId: item.id }}>
+      {lifted && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+          <circleGeometry args={[radius, 24]} />
+          <meshBasicMaterial color="#1c1c1c" opacity={0.2} transparent />
+        </mesh>
+      )}
+      <group position={[0, lifted ? 0.16 : 0, 0]} rotation={[0, (item.rot * Math.PI) / 180, 0]}>
+        <FurnitureModel type={item.type} w={item.w} d={item.d} h={item.h} />
+      </group>
+    </group>
+  )
+}
+
 function CameraRig({
   width,
   depth,
@@ -509,18 +792,26 @@ export function UnitScene3D({
   depth,
   resetKey,
   walkRoomId = null,
+  onWalk,
   onExitWalk,
   onReset,
   placedByRoom,
+  sunWay,
+  onSunWay,
+  onMoveFurniture,
 }: {
   plan: UnitPlan
   width: number
   depth: number
   resetKey: string
   walkRoomId?: string | null
+  onWalk?: (room: UnitRoom) => void
   onExitWalk?: () => void
   onReset: () => void
   placedByRoom?: Record<string, Placed[]>
+  sunWay: SunWay
+  onSunWay: (way: SunWay) => void
+  onMoveFurniture?: (roomId: string, itemId: string, x: number, y: number, seed: Placed) => void
 }) {
   const pieces = useMemo(() => buildPieces(plan), [plan])
   const spans = useMemo(() => passageSpans(plan.rooms, plan.passages ?? []), [plan])
@@ -530,9 +821,27 @@ export function UnitScene3D({
     const piece = furnitureFor(room)
     return piece ? [piece] : []
   }), [plan, placedByRoom])
+  const [held, setHeld] = useState<{ id: string; localX: number; localY: number } | null>(null)
+  const shown = useMemo(
+    () => (held
+      ? furniture.map((item) => {
+        if (item.id !== held.id) return item
+        return {
+          ...item,
+          localX: held.localX,
+          localY: held.localY,
+          x: (item.roomX + held.localX + item.boxW / 2) / 100,
+          z: (item.roomY + held.localY + item.boxD / 2) / 100,
+        }
+      })
+      : furniture),
+    [furniture, held],
+  )
   const span = Math.max(width, depth) / 100
   const cx = width / 200
   const cz = depth / 200
+  const windows = useMemo(() => lightsFromUnitRooms(plan.rooms), [plan])
+  const roofs = useMemo(() => ceilingsFromRooms(plan.rooms), [plan])
   const walkRoom = walkRoomId ? plan.rooms.find((room) => room.id === walkRoomId) ?? null : null
   const [place, setPlace] = useState('')
 
@@ -549,41 +858,39 @@ export function UnitScene3D({
         {walkRoom ? (
           <span className="walk-exit">Esc로 나가기</span>
         ) : (
-          <button type="button" onClick={onReset}>기본 각도</button>
+          <span className="scene-tools">
+            <SunControls way={sunWay} onChange={onSunWay} />
+            <button type="button" onClick={onReset}>기본 각도</button>
+          </span>
         )}
       </figcaption>
-      <div className="canvas-wrap">
+      <div
+        className="canvas-wrap"
+        onContextMenu={(event) => {
+          if (event.defaultPrevented || walkRoom || !onWalk || plan.rooms.length === 0) return
+          event.preventDefault()
+          onWalk(plan.rooms.find((item) => item.kind === 'living') ?? plan.rooms[0]!)
+        }}
+      >
         {walkRoom && <span className="walk-place">현재 위치 · {place || walkRoom.name}</span>}
         {walkRoom && <span className="walk-cross" aria-hidden="true" />}
         {walkRoom ? (
           <Canvas key="walk" orthographic={false} shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]} camera={{ fov: 68, near: 0.08, far: 40, position: [-cx, EYE, cz] }}>
-            <color attach="background" args={['#e4dfd4']} />
-            <hemisphereLight args={['#ffffff', '#f3e6d0', 1.15]} />
-            <ambientLight intensity={0.72} />
+            <color attach="background" args={['#e8e8e8']} />
             <group scale={[-1, 1, 1]}>
-            <directionalLight position={[cx + span * 0.45, span * 1.5, cz + span * 0.3]} intensity={0.85} />
+            <Daylight cx={cx} cz={cz} span={span} way={sunWay} windows={windows} ceilings={roofs} />
             <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -0.04, cz]} receiveShadow>
               <planeGeometry args={[span + 6, span + 6]} />
-              <meshStandardMaterial color="#c5c2b0" />
+              <meshStandardMaterial color="#d4d4d4" />
             </mesh>
             {plan.rooms.map((room) => (
-              <mesh
-                key={room.id}
-                rotation={[-Math.PI / 2, 0, 0]}
-                position={[(room.x + room.w / 2) / 100, 0.004, (room.y + room.d / 2) / 100]}
-                receiveShadow
-              >
-                <planeGeometry args={[room.w / 100, room.d / 100]} />
-                <meshStandardMaterial color={FLOOR[room.kind]} roughness={0.92} />
-              </mesh>
+              <KindFloor key={room.id} room={room} />
             ))}
             {pieces.map((piece) => (
               <WallPiece key={`${piece.axis}-${piece.fixed}-${piece.from}`} piece={piece} />
             ))}
-            {furniture.map((item) => (
-              <group key={item.id} position={[item.x, 0, item.z]} rotation={[0, (item.rot * Math.PI) / 180, 0]}>
-                <FurnitureModel type={item.type} w={item.w} d={item.d} h={item.h} />
-              </group>
+            {shown.map((item) => (
+              <UnitFurniture key={item.id} item={item} />
             ))}
             </group>
             <Walker
@@ -598,54 +905,31 @@ export function UnitScene3D({
           </Canvas>
         ) : (
         <Canvas key="overview" orthographic shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]}>
-          <color attach="background" args={['#e4dfd4']} />
-          <hemisphereLight args={['#ffffff', '#f3e6d0', 1.15]} />
-          <ambientLight intensity={0.5} />
+          <color attach="background" args={['#e8e8e8']} />
           <group scale={[-1, 1, 1]}>
-          <directionalLight
-            position={[cx + span * 0.45, span * 1.5, cz + span * 0.3]}
-            intensity={1.15}
-            castShadow
-            shadow-mapSize-width={2048}
-            shadow-mapSize-height={2048}
-            shadow-camera-near={0.5}
-            shadow-camera-far={span * 5}
-            shadow-camera-left={-span}
-            shadow-camera-right={span}
-            shadow-camera-top={span}
-            shadow-camera-bottom={-span}
-            shadow-bias={-0.0004}
-          />
+          <Daylight cx={cx} cz={cz} span={span} way={sunWay} windows={windows} />
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -0.04, cz]} receiveShadow>
             <planeGeometry args={[span + 6, span + 6]} />
-            <meshStandardMaterial color="#c5c2b0" />
+            <meshStandardMaterial color="#d4d4d4" />
           </mesh>
           {plan.rooms.map((room) => (
-            <mesh
-              key={room.id}
-              rotation={[-Math.PI / 2, 0, 0]}
-              position={[(room.x + room.w / 2) / 100, 0.004, (room.y + room.d / 2) / 100]}
-              receiveShadow
-            >
-              <planeGeometry args={[room.w / 100, room.d / 100]} />
-              <meshStandardMaterial color={FLOOR[room.kind]} roughness={0.92} />
-            </mesh>
+            <KindFloor key={room.id} room={room} />
           ))}
           {pieces.map((piece) => (
             <WallPiece key={`${piece.axis}-${piece.fixed}-${piece.from}`} piece={piece} />
           ))}
-          {furniture.map((item) => (
-            <group key={item.id} position={[item.x, 0, item.z]} rotation={[0, (item.rot * Math.PI) / 180, 0]}>
-              <FurnitureModel type={item.type} w={item.w} d={item.d} h={item.h} />
-            </group>
+          {shown.map((item) => (
+            <UnitFurniture key={item.id} item={item} lifted={held?.id === item.id} />
           ))}
           </group>
-          <OrbitControls makeDefault enableDamping dampingFactor={0.12} minPolarAngle={0.18} maxPolarAngle={Math.PI / 2.05} />
+          <OrbitControls makeDefault enabled={!held} enablePan={false} enableDamping dampingFactor={0.12} minPolarAngle={0.18} maxPolarAngle={Math.PI / 2.05} />
+          <FurnitureHold pieces={furniture} onMove={onMoveFurniture} onHeld={setHeld} />
+          {onWalk && <WalkClick rooms={plan.rooms} onWalk={onWalk} />}
           <CameraRig width={width} depth={depth} resetKey={resetKey} />
         </Canvas>
         )}
       </div>
-      <p className="hint">{walkRoom ? 'Esc를 누르기 전에는 마우스가 시선만 움직입니다. WASD 또는 방향키로 걷습니다.' : '드래그로 회전, 우클릭으로 이동, 휠로 확대합니다.'}</p>
+      <p className="hint">{walkRoom ? 'Esc를 누르기 전에는 마우스가 시선만 움직입니다. WASD 또는 방향키로 걷습니다.' : '가구를 잡아 옮기고, 빈곳을 드래그하면 회전합니다. 우클릭하면 그 방 안을 걸어 다닙니다. 휠로 확대합니다.'}</p>
     </figure>
   )
 }

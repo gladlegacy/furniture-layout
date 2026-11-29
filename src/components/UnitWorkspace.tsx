@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { DEFAULT_SUN, type SunWay } from '../layout/sunlight.ts'
 import type { InventoryEntry } from '../inventory.ts'
 import { addInventory, renameInventory } from '../inventory.ts'
 import {
@@ -14,6 +15,7 @@ import {
   closeSharedWall,
   openDoorway,
   openSharedWall,
+  withLivingCorridorOpen,
   removeUnitRoom,
   resizePlanSpan,
   resizeRoomBox,
@@ -58,12 +60,14 @@ export function UnitWorkspace({
   onEntries,
   onOpenRoom,
   furnishings,
+  onFurnishings,
   live = true,
 }: {
   entries: InventoryEntry[]
   onEntries: (entries: InventoryEntry[]) => void
   onOpenRoom: (scene: Scene, focus?: RoomFocus, roomKey?: string | null) => void
   furnishings: Record<string, RoomFurnishing>
+  onFurnishings?: (next: Record<string, RoomFurnishing>) => void
   live?: boolean
 }) {
   const [program, setProgram] = useState<UnitProgram>(DEFAULT_PROGRAM)
@@ -74,6 +78,7 @@ export function UnitWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [walkRoomId, setWalkRoomId] = useState<string | null>(null)
+  const [sunWay, setSunWay] = useState<SunWay>(DEFAULT_SUN)
   const walkingRef = useRef(false)
   const lockedOnce = useRef(false)
   const fullscreenOnce = useRef(false)
@@ -173,7 +178,8 @@ export function UnitWorkspace({
   const generated = useMemo(() => generateUnitPlans(program), [program])
   const result = pinned ? { plans: pinned, message: '' } : generated
   const base = result.plans[picked] ?? result.plans[0] ?? null
-  const active = base ? (edits[base.id] ?? base) : null
+  const raw = base ? (edits[base.id] ?? base) : null
+  const active = useMemo(() => (raw ? withLivingCorridorOpen(raw) : null), [raw])
   const selected = active?.rooms.find((room) => room.id === selectedId) ?? null
   const bounds = active ? planBounds(active.rooms) : { width: program.width, depth: program.depth }
   const saved = entries.filter((entry) => entry.kind === 'unit')
@@ -191,9 +197,10 @@ export function UnitWorkspace({
 
   const writePlan = (next: UnitPlan) => {
     if (!base || !active) return
-    const stored = pinned ? next : { ...next, id: base.id }
+    const normalized = withLivingCorridorOpen(next)
+    const stored = pinned ? normalized : { ...normalized, id: base.id }
     if (JSON.stringify(stored) !== JSON.stringify(active)) history.mark()
-    applyPlan(next)
+    applyPlan(normalized)
   }
 
   const undoPlan = () => {
@@ -266,43 +273,75 @@ export function UnitWorkspace({
 
   return (
     <div className="workspace unit">
-      <aside className="editor">
-        {result.message && <p className="problem">{result.message}</p>}
-        {selected && active && (
-          <div className="generate-row">
-            <button
-              type="button"
-              onClick={() => {
-                const removed = removeUnitRoom(active.rooms, active.passages ?? [], selected.id)
-                writePlan({ ...active, rooms: removed.rooms, passages: removed.passages })
-                setSelectedId(null)
-                setNotice(null)
-              }}
-            >
-              공간 삭제
-            </button>
-            {selected.kind === 'living' && selected.name.includes('주방') && (
+      <main className="stage">
+        <div className="stage-bar">
+          <div className="plan-tabs" role="tablist" aria-label="평면 시안">
+            {result.plans.map((plan, index) => (
+              <button
+                key={plan.id}
+                type="button"
+                role="tab"
+                title={plan.note}
+                aria-selected={plan.id === active?.id}
+                className={plan.id === active?.id ? 'on' : undefined}
+                onClick={() => {
+                  setPicked(index)
+                  setSelectedId(null)
+                  leaveWalk()
+                }}
+              >
+                {plan.label}
+              </button>
+            ))}
+          </div>
+          {selected && active && (
+            <div className="seg">
               <button
                 type="button"
                 onClick={() => {
-                  const split = splitLivingKitchen(active.rooms, selected.id)
-                  if (!split) {
-                    setNotice('이 칸은 거실 2400mm와 주방 1600mm로 나누기에는 작습니다.')
-                    return
-                  }
-                  writePlan({ ...active, rooms: split.rooms })
-                  setSelectedId(split.kitchenId)
+                  const removed = removeUnitRoom(active.rooms, active.passages ?? [], selected.id)
+                  writePlan({ ...active, rooms: removed.rooms, passages: removed.passages })
+                  setSelectedId(null)
                   setNotice(null)
                 }}
               >
-                거실과 주방으로 나누기
+                공간 삭제
               </button>
-            )}
+              {selected.kind === 'living' && selected.name.includes('주방') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const split = splitLivingKitchen(active.rooms, selected.id)
+                    if (!split) {
+                      setNotice('이 칸은 거실 2400mm와 주방 1600mm로 나누기에는 작습니다.')
+                      return
+                    }
+                    writePlan({ ...active, rooms: split.rooms })
+                    setSelectedId(split.kitchenId)
+                    setNotice(null)
+                  }}
+                >
+                  거실·주방 나누기
+                </button>
+              )}
+            </div>
+          )}
+          <div className="stage-actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={!selected || selected.kind === 'corridor'}
+              onClick={openSelected}
+            >
+              이 방으로 가구 배치
+            </button>
+            <button type="button" onClick={() => onOpenRoom(sceneFromEnvelope(program.width, program.depth, program.entrance), 'general', null)}>
+              집 크기로 가구 배치
+            </button>
           </div>
-        )}
-      </aside>
-      <main className="stage">
+        </div>
         <InventoryPanel
+          dense
           entries={saved}
           onSave={(name) => {
             if (!active) return
@@ -321,33 +360,14 @@ export function UnitWorkspace({
             const loaded = { ...entry.program, openKitchen: entry.program.openKitchen !== false }
             setProgram(loaded)
             setEdits({})
-            setPinned([entry.plan])
+            setPinned([withLivingCorridorOpen(entry.plan)])
             setPicked(0)
             setSelectedId(null)
           }}
           onRename={(id, name) => onEntries(renameInventory(entries, id, name))}
           onDelete={(id) => onEntries(entries.filter((entry) => entry.id !== id))}
         />
-        <div className="cards unit" role="tablist" aria-label="평면 시안">
-          {result.plans.map((plan, index) => (
-            <button
-              key={plan.id}
-              type="button"
-              role="tab"
-              aria-selected={plan.id === active?.id}
-              className={plan.id === active?.id ? 'card on' : 'card'}
-              onClick={() => {
-                setPicked(index)
-                setSelectedId(null)
-                leaveWalk()
-              }}
-            >
-              <span>{plan.label}</span>
-              <p>{plan.note}</p>
-            </button>
-          ))}
-        </div>
-        {notice && <p className="problem">{notice}</p>}
+        {(result.message || notice) && <p className="problem">{result.message || notice}</p>}
         {active && (
           <div className="views">
             <UnitScene3D
@@ -356,15 +376,46 @@ export function UnitWorkspace({
               depth={bounds.depth}
               resetKey={`${active.id}-${angleKey}-${bounds.width}-${bounds.depth}`}
               walkRoomId={walkRoomId}
+              onWalk={beginWalk}
               onExitWalk={leaveWalk}
               onReset={() => setAngleKey((value) => value + 1)}
               placedByRoom={placedByRoom}
+              sunWay={sunWay}
+              onSunWay={setSunWay}
+              onMoveFurniture={(roomId, itemId, x, y, seed) => {
+                const key = roomKey(roomId)
+                if (!key || !active) return
+                const saved = furnishings[key]
+                if (saved) {
+                  onFurnishings?.({
+                    ...furnishings,
+                    [key]: {
+                      ...saved,
+                      placed: saved.placed.map((item) => (item.id === itemId ? { ...item, x, y } : item)),
+                    },
+                  })
+                  return
+                }
+                const room = active.rooms.find((item) => item.id === roomId)
+                if (!room || !seed) return
+                onFurnishings?.({
+                  ...furnishings,
+                  [key]: {
+                    scene: sceneFromUnitRoom(room),
+                    focus: room.kind === 'corridor' ? 'general' : room.kind,
+                    layoutId: 'open',
+                    pinned: null,
+                    placed: [{ ...seed, id: itemId, x, y }],
+                  },
+                })
+              }}
             />
             <UnitPlan2D
               plan={active}
               furnitureByRoom={placedByRoom}
               width={bounds.width}
               depth={bounds.depth}
+              sunWay={sunWay}
               onUndo={undoPlan}
               onRedo={redoPlan}
               canUndo={history.canUndo}
@@ -488,20 +539,7 @@ export function UnitWorkspace({
             />
           </div>
         )}
-        <div className="generate-row">
-          <button
-            type="button"
-            className="primary"
-            disabled={!selected || selected.kind === 'corridor'}
-            onClick={openSelected}
-          >
-            이 방으로 가구 배치
-          </button>
-          <button type="button" onClick={() => onOpenRoom(sceneFromEnvelope(program.width, program.depth, program.entrance), 'general', null)}>
-            집 크기로 가구 배치
-          </button>
-        </div>
-        <p className="hint">칸을 클릭하면 그 방을 고릅니다. 이름을 클릭하거나 우클릭 메뉴에서 바꿀 수 있습니다. 도면 밖 빈 곳을 우클릭하면 공간을 추가합니다. 치수를 클릭하면 그 벽의 길이를 입력할 수 있습니다. 문 위에서 우클릭하면 그 문을 없애고, 벽 위에서 우클릭하면 그 자리에 문을 넣거나 벽을 없앨 수 있습니다.</p>
+        <p className="hint">칸을 끌어 옮기고, 우클릭으로 문·창문·공간을 고칩니다. 치수를 클릭하면 길이를 입력합니다.</p>
       </main>
     </div>
   )

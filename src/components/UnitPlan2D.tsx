@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type P
 import { formatMm } from '../layout/dimensions.ts'
 import { furnitureQuad } from '../layout/geometry.ts'
 import { isPictureWindow } from '../layout/pictureWindow.ts'
-import { doorSwingPoints, joinMinSpan, neighborOnSegment, neighborsAcrossDoor, passageSpans, roomBoxFits, roomDoors, roomFits, settleRoom, wallLinks, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom, type UnitRoomKind } from '../layout/unitPlan.ts'
+import { doorSwingPoints, joinMinSpan, livingCorridorPair, neighborOnSegment, neighborsAcrossDoor, passageSpans, roomBoxFits, roomDoors, roomFits, settleRoom, wallLinks, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom, type UnitRoomKind } from '../layout/unitPlan.ts'
 import type { FurnitureType, Placed, Wall } from '../types.ts'
 import { FURNITURE_LABEL } from '../types.ts'
+import { DEFAULT_SUN, sunAzimuth, sunBands, type SunWay } from '../layout/sunlight.ts'
 import { DimValue, DoorSwing, WindowStroke } from './planMarks.tsx'
 import { usePlanZoom } from './usePlanZoom.ts'
 
@@ -110,6 +111,7 @@ export function UnitPlan2D({
   canRedo = false,
   onPictureWindow,
   furnitureByRoom,
+  sunWay = DEFAULT_SUN,
 }: {
   plan: UnitPlan
   width: number
@@ -139,6 +141,7 @@ export function UnitPlan2D({
   canRedo?: boolean
   onPictureWindow?: (roomId: string) => void
   furnitureByRoom?: Record<string, Placed[]>
+  sunWay?: SunWay
 }) {
   const dragRef = useRef<Drag | null>(null)
   const roomDragRef = useRef<RoomDrag | null>(null)
@@ -406,10 +409,14 @@ export function UnitPlan2D({
       <figcaption>
         <span>배치 시안</span>
         <span className="plan-zoom">
-          <button type="button" onClick={onUndo} disabled={!canUndo}>되돌리기</button>
-          <button type="button" onClick={onRedo} disabled={!canRedo}>다시 실행</button>
-          <button type="button" onClick={() => zoomBy(1 / 1.25)}>축소</button>
-          <button type="button" onClick={() => zoomBy(1.25)}>확대</button>
+          <span className="seg">
+            <button type="button" onClick={onUndo} disabled={!canUndo}>되돌리기</button>
+            <button type="button" onClick={onRedo} disabled={!canRedo}>다시 실행</button>
+          </span>
+          <span className="seg">
+            <button type="button" onClick={() => zoomBy(1 / 1.25)}>축소</button>
+            <button type="button" onClick={() => zoomBy(1.25)}>확대</button>
+          </span>
         </span>
       </figcaption>
       <svg ref={svgRef} className={[roomDrag?.moved ? 'moving-room' : '', resize?.moved ? `resizing-room resize-${edgeCursor(resize.edge)}` : ''].filter(Boolean).join(' ') || undefined} viewBox={viewBox} role="img" aria-label="방 배치 평면도">
@@ -462,7 +469,7 @@ export function UnitPlan2D({
                 y1={Y(segment.y1)}
                 x2={X(segment.x2)}
                 y2={Y(segment.y2)}
-                stroke={(roomDrag?.id === room.id && !roomDrag.valid) || (resize?.id === room.id && !resize.valid) ? '#b42318' : room.id === selectedId ? '#3d5a80' : '#1c1c1c'}
+                stroke={(roomDrag?.id === room.id && !roomDrag.valid) || (resize?.id === room.id && !resize.valid) ? '#c2410c' : room.id === selectedId ? '#171717' : '#1c1c1c'}
                 strokeWidth={roomDrag?.id === room.id || resize?.id === room.id || room.id === selectedId ? 3 : 1.2}
                 strokeLinecap="square"
                 pointerEvents="none"
@@ -616,7 +623,7 @@ export function UnitPlan2D({
           </g>
         ))}
         <WallDimensions plan={plan} width={width} depth={depth} X={X} Y={Y} onResizeSpan={onResizeSpan} />
-        <Sunlight width={width} depth={depth} scale={scale} X={X} Y={Y} />
+        <Sunlight width={width} depth={depth} scale={scale} X={X} Y={Y} way={sunWay} />
       </svg>
       {sizeEdit && (
         <form
@@ -699,7 +706,10 @@ export function UnitPlan2D({
           {editedRoom?.kind === 'living' && editedRoom.name.includes('주방') && (
             <button type="button" className="wide" onClick={() => { onSplit?.(sizeEdit.id); setSizeEdit(null) }}>거실과 주방으로 나누기</button>
           )}
-          {links.map((link) => (
+          {links.filter((link) => {
+            const other = plan.rooms.find((room) => room.id === link.id)
+            return !(editedRoom && other && livingCorridorPair(editedRoom, other))
+          }).map((link) => (
             <button key={link.id} type="button" className="wide" onClick={() => onToggleWall?.(sizeEdit.id, link.id, link.open)}>
               {link.name} {link.open ? '벽 추가' : '벽 없애기'}
             </button>
@@ -1264,23 +1274,35 @@ function Sunlight({
   scale,
   X,
   Y,
+  way,
 }: {
   width: number
   depth: number
   scale: number
   X: (value: number) => number
   Y: (value: number) => number
+  way: SunWay
 }) {
-  const reach = Math.min(110, depth * 0.16)
+  const bands = sunBands(0, 0, width, depth, way)
+  const az = sunAzimuth(way)
+  const rad = (az * Math.PI) / 180
+  const sx = Math.sin(rad) * 22
+  const sy = -Math.cos(rad) * 22
   return (
     <g pointerEvents="none">
       <g className="sunlight">
-        <rect x={X(0)} y={Y(reach)} width={width * scale} height={reach * scale} />
+        {bands.map((band) => (
+          <rect key={`${band.x}-${band.y}-${band.w}`} x={X(band.x)} y={Y(band.y + band.d)} width={band.w * scale} height={band.d * scale} />
+        ))}
       </g>
       <g className="compass" transform={`translate(${X(width / 2)} 6)`}>
         <text y="12" textAnchor="middle">N</text>
         <path d="M0 16 L-12 44 L0 50 L12 44 Z" />
         <path d="M0 16 L12 44 L0 50 Z" />
+        <g className="compass-sun" transform={`translate(${sx} ${36 + sy})`}>
+          <circle r="5" />
+          <title>{`채광 ${way}`}</title>
+        </g>
       </g>
     </g>
   )

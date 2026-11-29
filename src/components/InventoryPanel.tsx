@@ -5,6 +5,7 @@ import { Fold } from './Fold.tsx'
 export function InventoryPanel({
   entries,
   layouts = [],
+  dense = false,
   onSelectLayout,
   onSave,
   onLoad,
@@ -13,6 +14,7 @@ export function InventoryPanel({
 }: {
   entries: InventoryEntry[]
   layouts?: { id: string; label: string; detail: string; note: string; selected: boolean }[]
+  dense?: boolean
   onSelectLayout?: (id: string) => void
   onSave: (name: string) => void
   onLoad: (entry: InventoryEntry) => void
@@ -37,79 +39,78 @@ export function InventoryPanel({
     editingId.current = null
     setEditing(null)
   }
-  return (
-    <div className="inventory">
-      <Fold title="인벤토리">
-        {layouts.length > 0 && (
-          <div className="layout-picks" role="tablist" aria-label="배치안">
-            {layouts.map((layout) => (
-              <button
-                key={layout.id}
-                type="button"
-                role="tab"
-                aria-selected={layout.selected}
-                className={layout.selected ? 'on' : undefined}
-                onClick={() => onSelectLayout?.(layout.id)}
-              >
-                <strong>{layout.label}</strong>
-                <span>{layout.detail}</span>
-                {layout.note && <p>{layout.note}</p>}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="add-furniture">
-          <input
-            value={name}
-            placeholder="이름"
-            aria-label="인벤토리 이름"
-            onChange={(event) => setName(event.target.value)}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              onSave(name.trim())
-              setName('')
-            }}
-          >
-            저장
-          </button>
+  const body = (
+    <>
+      {layouts.length > 0 && (
+        <div className="layout-picks" role="tablist" aria-label="배치안">
+          {layouts.map((layout) => (
+            <button
+              key={layout.id}
+              type="button"
+              role="tab"
+              title={layout.note || layout.detail}
+              aria-selected={layout.selected}
+              className={layout.selected ? 'on' : undefined}
+              onClick={() => onSelectLayout?.(layout.id)}
+            >
+              {layout.label}
+            </button>
+          ))}
         </div>
-        {entries.length === 0 && <p className="hint">평면도를 저장하면 여기에 쌓입니다. 이름은 칸에서 바꿀 수 있습니다.</p>}
-        {entries.map((entry) => (
-          <article key={entry.id} className="block">
-            <header>
-              <input
-                className="inventory-name"
-                aria-label={`${entry.name} 이름`}
-                value={editing === entry.id ? draft : entry.name}
-                onFocus={() => {
-                  editingId.current = entry.id
-                  draftName.current = entry.name
-                  setEditing(entry.id)
-                  setDraft(entry.name)
-                }}
-                onChange={(event) => {
-                  draftName.current = event.target.value
-                  setDraft(event.target.value)
-                }}
-                onBlur={() => commit(entry)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur()
-                  if (event.key === 'Escape') {
-                    skip.current = true
-                    setEditing(null)
-                    event.currentTarget.blur()
-                  }
-                }}
-              />
-              <button type="button" className="text-button" onClick={() => onDelete(entry.id)}>삭제</button>
-            </header>
-            <p className="hint">{new Date(entry.createdAt).toLocaleString('ko-KR')}</p>
-            <button type="button" onClick={() => onLoad(entry)}>불러오기</button>
-          </article>
-        ))}
-      </Fold>
+      )}
+      <div className="add-furniture">
+        <input
+          value={name}
+          placeholder="이름"
+          aria-label="인벤토리 이름"
+          onChange={(event) => setName(event.target.value)}
+        />
+        <button
+          type="button"
+          onClick={() => {
+            onSave(name.trim())
+            setName('')
+          }}
+        >
+          저장
+        </button>
+      </div>
+      {entries.length === 0 && <p className="hint">저장하면 목록에 남습니다.</p>}
+      {entries.map((entry) => (
+        <article key={entry.id} className="list-row">
+          <input
+            className="inventory-name"
+            aria-label={`${entry.name} 이름`}
+            value={editing === entry.id ? draft : entry.name}
+            onFocus={() => {
+              editingId.current = entry.id
+              draftName.current = entry.name
+              setEditing(entry.id)
+              setDraft(entry.name)
+            }}
+            onChange={(event) => {
+              draftName.current = event.target.value
+              setDraft(event.target.value)
+            }}
+            onBlur={() => commit(entry)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur()
+              if (event.key === 'Escape') {
+                skip.current = true
+                setEditing(null)
+                event.currentTarget.blur()
+              }
+            }}
+          />
+          <button type="button" className="text-button" onClick={() => onLoad(entry)}>열기</button>
+          <button type="button" className="text-button" onClick={() => onDelete(entry.id)}>삭제</button>
+        </article>
+      ))}
+    </>
+  )
+  return (
+    <div className={dense ? 'inventory dense' : 'inventory'}>
+      {dense ? body : <Fold title="인벤토리">{body}</Fold>}
     </div>
   )
 }
