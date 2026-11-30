@@ -1,8 +1,17 @@
 import { serializeForCad } from './serialize.ts'
 import type { CadSource } from './types.ts'
 
+export function cadFileName(name: string | undefined, fallback = 'plan'): string {
+  const stem = (name ?? '')
+    .replace(/\.(json|dxf|dwg)$/i, '')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return `${stem || fallback}.dwg`
+}
+
 export async function downloadDwg(source: CadSource, filename = 'plan.dwg'): Promise<void> {
-  const name = filename.replace(/\.(json|dxf|dwg)$/i, '') + '.dwg'
+  const name = cadFileName(filename)
   try {
     const { writeDwg } = await import('./dwg.ts')
     const bytes = writeDwg(serializeForCad(source))

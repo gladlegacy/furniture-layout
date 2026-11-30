@@ -32,7 +32,7 @@ import { nextWindowSize } from '../layout/pictureWindow.ts'
 import type { RoomFocus, RoomFurnishing } from '../layout/roomLayouts.ts'
 import type { Placed, Scene, Wall } from '../types.ts'
 import { uid } from '../types.ts'
-import { downloadDwg } from '../layout/cad/download.ts'
+import { cadFileName, downloadDwg } from '../layout/cad/download.ts'
 import { InventoryPanel } from './InventoryPanel.tsx'
 import { useHistory } from './useHistory.ts'
 import { UnitPlan2D } from './UnitPlan2D.tsx'
@@ -80,6 +80,7 @@ export function UnitWorkspace({
   const [notice, setNotice] = useState<string | null>(null)
   const [walkRoomId, setWalkRoomId] = useState<string | null>(null)
   const [sunWay, setSunWay] = useState<SunTime>(DEFAULT_SUN)
+  const [planName, setPlanName] = useState('')
   const walkingRef = useRef(false)
   const lockedOnce = useRef(false)
   const fullscreenOnce = useRef(false)
@@ -344,12 +345,15 @@ export function UnitWorkspace({
         <InventoryPanel
           dense
           entries={saved}
+          savedName={planName}
           onSave={(name) => {
             if (!active) return
             const count = saved.length + 1
+            const label = name || `평면 ${count}`
+            setPlanName(label)
             onEntries(addInventory(entries, {
               id: uid('plan'),
-              name: name || `평면 ${count}`,
+              name: label,
               createdAt: Date.now(),
               kind: 'unit',
               program,
@@ -358,6 +362,7 @@ export function UnitWorkspace({
           }}
           onLoad={(entry) => {
             if (entry.kind !== 'unit') return
+            setPlanName(entry.name)
             const loaded = { ...entry.program, openKitchen: entry.program.openKitchen !== false }
             setProgram(loaded)
             setEdits({})
@@ -365,13 +370,18 @@ export function UnitWorkspace({
             setPicked(0)
             setSelectedId(null)
           }}
-          onRename={(id, name) => onEntries(renameInventory(entries, id, name))}
+          onRename={(id, name) => {
+            const prev = entries.find((entry) => entry.id === id)
+            onEntries(renameInventory(entries, id, name))
+            if (prev && prev.name === planName) setPlanName(name)
+          }}
           onDelete={(id) => onEntries(entries.filter((entry) => entry.id !== id))}
-          onExportCad={() => {
+          onExportCad={(name) => {
             if (!active) return
+            const title = name || planName || active.label
             void downloadDwg(
-              { kind: 'unit', name: active.label, plan: active, furnitureByRoom: placedByRoom },
-              'unit.dwg',
+              { kind: 'unit', name: title, plan: active, furnitureByRoom: placedByRoom },
+              cadFileName(title, 'unit'),
             )
           }}
         />

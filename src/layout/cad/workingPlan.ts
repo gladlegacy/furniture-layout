@@ -14,11 +14,11 @@ type Seg = { x1: number; y1: number; x2: number; y2: number }
 const EPS = 2
 
 export function buildWorkingPlan(source: CadSource): CadDocument {
-  if (source.kind === 'unit') return buildUnit(source.plan, source.furnitureByRoom ?? {})
-  return buildScene(source.scene, source.placed ?? [])
+  if (source.kind === 'unit') return buildUnit(source.plan, source.furnitureByRoom ?? {}, source.name)
+  return buildScene(source.scene, source.placed ?? [], source.name)
 }
 
-function buildScene(scene: Scene, placed: Placed[]): CadDocument {
+function buildScene(scene: Scene, placed: Placed[], title?: string): CadDocument {
   const outline = scene.room.outline
   const ccw = signedArea(outline) >= 0
   const bounds = boundsOf(outline)
@@ -38,11 +38,11 @@ function buildScene(scene: Scene, placed: Placed[]): CadDocument {
     fixtureStrokesFromPlaced(placed),
     bounds,
     rooms,
-    '가구 배치 평면도',
+    title?.trim() || '가구 배치 평면도',
   )
 }
 
-function buildUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>): CadDocument {
+function buildUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>, title?: string): CadDocument {
   const spans = passageSpans(plan.rooms, plan.passages ?? [])
   const bounds = planBounds(plan.rooms)
   const seen = new Set<string>()
@@ -111,7 +111,7 @@ function buildUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>): C
     fixtures.push(...autoFixtures(room, local))
   })
 
-  return finish(segs, openings, furniture, roomLabels(labels, 601), fixtures, bounds, labels, '평면 시안')
+  return finish(segs, openings, furniture, roomLabels(labels, 601), fixtures, bounds, labels, title?.trim() || '평면 시안')
 }
 
 type OpeningGeom = {

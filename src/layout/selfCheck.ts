@@ -4,7 +4,7 @@ import { buildLayouts, sceneForChoice } from './roomLayouts.ts'
 import { generateAll, solve, validate } from './generate.ts'
 import { measureRoom } from './dimensions.ts'
 import { DwgReader } from '@node-projects/acad-ts'
-import { exportSceneData, invertScreenY, serializeForCad, toCadCoordinates, toCadCoordinatesFromScreen, toCadScale, writeDwg, writeDxf } from './cad/index.ts'
+import { cadFileName, exportSceneData, invertScreenY, serializeForCad, toCadCoordinates, toCadCoordinatesFromScreen, toCadScale, writeDwg, writeDxf } from './cad/index.ts'
 import { lightsFromOpenings, minutesOfDay, parseSunClock, sunAtMinutes, sunBands, sunPosition, windowFacesSun } from './sunlight.ts'
 import { setEdgeLength } from './shapeEdit.ts'
 import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, DEFAULT_PROGRAM, doorSwingPoints, generateUnitPlans, livingCorridorPair, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openLivingCorridorWalls, openSharedWall, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, sharedSpan, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
@@ -368,6 +368,9 @@ assert(parseSunClock('8', noonSun).hour === 8 && parseSunClock('8', noonSun).min
 const sampleLights = lightsFromOpenings(createSample().room, createSample().openings.filter((item) => item.kind === 'window'))
 assert(sampleLights.length > 0, '가구 배치 창에서 채광을 만듦')
 
+assert(cadFileName('우리집 거실', 'furniture') === '우리집 거실.dwg', '저장된 이름이 DWG 파일 이름')
+assert(cadFileName('a/b:c?.dwg', 'furniture') === 'a b c.dwg', '파일 이름 금지 문자')
+assert(cadFileName('', 'furniture') === 'furniture.dwg', '빈 이름은 기본 파일 이름')
 assert(toCadScale(1) === 10, '1cm는 10mm')
 assert(toCadCoordinates({ x: 40, y: 20 }).x === 400 && toCadCoordinates({ x: 40, y: 20 }).y === 200, 'CAD 좌표는 mm이고 Y는 상향')
 assert(invertScreenY(0, { scale: 1, padLeft: 0, padTop: 0, worldDepth: 350 }) === 350, '화면 Y를 세계 Y로 뒤집음')

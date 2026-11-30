@@ -1,7 +1,7 @@
 export { fromCadCoordinates, fromCadScale, invertScreenY, MM_PER_APP_UNIT, MM_PER_PIXEL_AT_UNIT_SCALE, toCadCoordinates, toCadCoordinatesFromScreen, toCadScale, toCadScaleFromPixels, WALL_THICKNESS_CM } from './coordinates.ts'
 export { CAD_LAYERS, CAD_PRESET, cadLayerOf, presetLayers } from './layers.ts'
 export { serializeForCad, type CadSource } from './serialize.ts'
-export { downloadDwg } from './download.ts'
+export { cadFileName, downloadDwg } from './download.ts'
 export { writeDwg } from './dwg.ts'
 export { downloadDxf, writeDxf } from './dxf.ts'
 export { buildWorkingPlan } from './workingPlan.ts'

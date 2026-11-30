@@ -11,6 +11,7 @@ export function InventoryPanel({
   onLoad,
   onDelete,
   onRename,
+  savedName = '',
   onExportCad,
 }: {
   entries: InventoryEntry[]
@@ -21,7 +22,8 @@ export function InventoryPanel({
   onLoad: (entry: InventoryEntry) => void
   onDelete: (id: string) => void
   onRename: (id: string, name: string) => void
-  onExportCad?: () => void
+  savedName?: string
+  onExportCad?: (name: string) => void
 }) {
   const [name, setName] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
@@ -77,7 +79,7 @@ export function InventoryPanel({
           저장
         </button>
         {onExportCad && (
-          <button type="button" onClick={onExportCad}>
+          <button type="button" onClick={() => onExportCad(name.trim() || savedName)}>
             DWG
           </button>
         )}

@@ -12,7 +12,7 @@ import { largestEmpty } from './layout/openArea.ts'
 import { toggleSceneWindow } from './layout/pictureWindow.ts'
 import { buildLayouts, choiceNote, type RoomFocus, type RoomFurnishing, type ShownLayout } from './layout/roomLayouts.ts'
 import { deleteOutlineVertex, insertOutlinePoint, moveOutlineVertex, resizeRoom, setEdgeLength } from './layout/shapeEdit.ts'
-import { downloadDwg } from './layout/cad/download.ts'
+import { cadFileName, downloadDwg } from './layout/cad/download.ts'
 import { copyScene, createSample } from './sample.ts'
 import { DEFAULT_SUN, type SunTime } from './layout/sunlight.ts'
 import type { Scene } from './types.ts'
@@ -53,6 +53,7 @@ export default function App() {
   const [tool, setTool] = useState<ShapeTool | null>(null)
   const [pinned, setPinned] = useState<ShownLayout[] | null>(null)
   const [entries, setEntries] = useState<InventoryEntry[]>(() => loadInventory())
+  const [layoutName, setLayoutName] = useState('')
   const history = useHistory<PlanSnap>()
   history.track({ draft, scene, pinned, layoutId, focus })
   const layouts = useMemo(() => buildLayouts(scene, focus), [scene, focus])
@@ -205,11 +206,14 @@ export default function App() {
               selected: item.id === activeLayout?.id,
             }))}
             onSelectLayout={setLayoutId}
+            savedName={layoutName}
             onSaveInventory={(name) => {
               const count = entries.filter((entry) => entry.kind === 'furniture').length + 1
+              const label = name || `가구 배치 ${count}`
+              setLayoutName(label)
               persist(addInventory(entries, {
                 id: uid('layout'),
-                name: name || `가구 배치 ${count}`,
+                name: label,
                 createdAt: Date.now(),
                 kind: 'furniture',
                 scene: copyScene(scene),
@@ -228,6 +232,7 @@ export default function App() {
             }}
             onLoadInventory={(entry) => {
               if (entry.kind !== 'furniture') return
+              setLayoutName(entry.name)
               setFurnishKey(null)
               setDraft(copyScene(entry.scene))
               setScene(copyScene(entry.scene))
@@ -252,12 +257,17 @@ export default function App() {
                 result,
               })))
             }}
-            onRenameInventory={(id, name) => persist(renameInventory(entries, id, name))}
+            onRenameInventory={(id, name) => {
+              const prev = entries.find((entry) => entry.id === id)
+              persist(renameInventory(entries, id, name))
+              if (prev && prev.name === layoutName) setLayoutName(name)
+            }}
             onDeleteInventory={(id) => persist(entries.filter((entry) => entry.id !== id))}
-            onExportCad={() => {
+            onExportCad={(name) => {
+              const file = cadFileName(name || layoutName, 'furniture')
               void downloadDwg(
-                { kind: 'furniture', scene, placed: activeLayout?.result.placed ?? [] },
-                'furniture.dwg',
+                { kind: 'furniture', name: file.replace(/\.dwg$/i, ''), scene, placed: activeLayout?.result.placed ?? [] },
+                file,
               )
             }}
           />
