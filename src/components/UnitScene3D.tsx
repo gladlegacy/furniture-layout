@@ -5,11 +5,13 @@ import { NoToneMapping, Plane, Raycaster, Vector2, Vector3, type Object3D, type 
 import { passageSpans, roomDoors, type OpenSpan, type UnitPlan, type UnitRoom } from '../layout/unitPlan.ts'
 import type { FurnitureType, Placed, Wall } from '../types.ts'
 import { DEFAULT_SIZE } from '../types.ts'
-import { ceilingsFromRooms, lightsFromUnitRooms, type SunWay } from '../layout/sunlight.ts'
+import { ceilingsFromRooms, lightsFromUnitRooms, type SunTime } from '../layout/sunlight.ts'
 import { Daylight } from './Daylight.tsx'
+import { Outdoors } from './Outdoors.tsx'
 import { DoorModel, FurnitureModel } from './Furniture3D.tsx'
 import { GLASS, SKIRT, WALL_PAINT, tileFloorMap, woodFloorMap } from './sceneMaterials.ts'
 import { SunControls } from './SunControls.tsx'
+import { poseMoved, WalkMinimap, type WalkPose } from './WalkMinimap.tsx'
 
 const HEIGHT = 2.5
 const THICK = 0.12
@@ -428,6 +430,7 @@ function Walker({
   spans,
   onExit,
   onPlace,
+  onPose,
 }: {
   room: UnitRoom
   rooms: UnitRoom[]
@@ -435,14 +438,18 @@ function Walker({
   spans: OpenSpan[]
   onExit: () => void
   onPlace: (name: string) => void
+  onPose: (pose: WalkPose) => void
 }) {
   const camera = useThree((state) => state.camera)
   const keys = useRef(new Set<string>())
   const look = useRef({ yaw: 0, pitch: 0 })
   const pos = useRef({ x: 0, z: 0 })
   const named = useRef('')
+  const lastPose = useRef<WalkPose | null>(null)
   const onPlaceRef = useRef(onPlace)
+  const onPoseRef = useRef(onPose)
   onPlaceRef.current = onPlace
+  onPoseRef.current = onPose
 
   useLayoutEffect(() => {
     const start = findStart(room, rooms, furniture, spans)
@@ -456,6 +463,9 @@ function Walker({
     const name = standingRoom(start.x, start.z, rooms)
     named.current = name
     onPlaceRef.current(name)
+    const startPose = { x: start.x * 100, y: start.z * 100, yaw: look.current.yaw }
+    lastPose.current = startPose
+    onPoseRef.current(startPose)
   }, [camera, furniture, room, rooms, spans])
 
   useEffect(() => {
@@ -530,6 +540,11 @@ function Walker({
     if (name !== named.current) {
       named.current = name
       onPlaceRef.current(name)
+    }
+    const nextPose = { x: x * 100, y: z * 100, yaw }
+    if (poseMoved(lastPose.current, nextPose)) {
+      lastPose.current = nextPose
+      onPoseRef.current(nextPose)
     }
   })
 
@@ -770,8 +785,8 @@ function CameraRig({
       const span = Math.max(width, depth) / 100
       const dist = span * 0.82
       camera.position.set(-cx + dist, span * 1.7, cz - dist)
-      camera.near = -80
-      camera.far = 80
+      camera.near = -220
+      camera.far = 220
       camera.zoom = Math.min(size.width, size.height) / (span * 1.55)
       camera.updateProjectionMatrix()
       camera.lookAt(-cx, 0.8, cz)
@@ -809,8 +824,8 @@ export function UnitScene3D({
   onExitWalk?: () => void
   onReset: () => void
   placedByRoom?: Record<string, Placed[]>
-  sunWay: SunWay
-  onSunWay: (way: SunWay) => void
+  sunWay: SunTime
+  onSunWay: (sun: SunTime) => void
   onMoveFurniture?: (roomId: string, itemId: string, x: number, y: number, seed: Placed) => void
 }) {
   const pieces = useMemo(() => buildPieces(plan), [plan])
@@ -844,6 +859,7 @@ export function UnitScene3D({
   const roofs = useMemo(() => ceilingsFromRooms(plan.rooms), [plan])
   const walkRoom = walkRoomId ? plan.rooms.find((room) => room.id === walkRoomId) ?? null : null
   const [place, setPlace] = useState('')
+  const [pose, setPose] = useState<WalkPose | null>(null)
 
   useEffect(() => {
     if (!walkRoomId) return
@@ -859,8 +875,8 @@ export function UnitScene3D({
           <span className="walk-exit">Esc로 나가기</span>
         ) : (
           <span className="scene-tools">
-            <SunControls way={sunWay} onChange={onSunWay} />
-            <button type="button" onClick={onReset}>기본 각도</button>
+            <SunControls sun={sunWay} onChange={onSunWay} />
+        <button type="button" onClick={onReset}>기본 각도</button>
           </span>
         )}
       </figcaption>
@@ -872,17 +888,27 @@ export function UnitScene3D({
           onWalk(plan.rooms.find((item) => item.kind === 'living') ?? plan.rooms[0]!)
         }}
       >
-        {walkRoom && <span className="walk-place">현재 위치 · {place || walkRoom.name}</span>}
+        {walkRoom && (
+          <WalkMinimap
+            rooms={plan.rooms}
+            items={furniture.map((item) => ({
+              id: item.id,
+              x: item.roomX + item.localX,
+              y: item.roomY + item.localY,
+              w: item.boxW,
+              d: item.boxD,
+            }))}
+            pose={pose}
+            bounds={{ minX: 0, minY: 0, maxX: width, maxY: depth }}
+            place={place || walkRoom.name}
+          />
+        )}
         {walkRoom && <span className="walk-cross" aria-hidden="true" />}
         {walkRoom ? (
-          <Canvas key="walk" orthographic={false} shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]} camera={{ fov: 68, near: 0.08, far: 40, position: [-cx, EYE, cz] }}>
-            <color attach="background" args={['#e8e8e8']} />
+          <Canvas key="walk" orthographic={false} shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]} camera={{ fov: 68, near: 0.08, far: 220, position: [-cx, EYE, cz] }}>
             <group scale={[-1, 1, 1]}>
-            <Daylight cx={cx} cz={cz} span={span} way={sunWay} windows={windows} ceilings={roofs} />
-            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -0.04, cz]} receiveShadow>
-              <planeGeometry args={[span + 6, span + 6]} />
-              <meshStandardMaterial color="#d4d4d4" />
-            </mesh>
+            <Outdoors cx={cx} cz={cz} span={span} sun={sunWay} lotW={width / 100} lotD={depth / 100} wide />
+            <Daylight cx={cx} cz={cz} span={span} sun={sunWay} windows={windows} ceilings={roofs} />
             {plan.rooms.map((room) => (
               <KindFloor key={room.id} room={room} />
             ))}
@@ -901,17 +927,14 @@ export function UnitScene3D({
               spans={spans}
               onExit={() => onExitWalk?.()}
               onPlace={setPlace}
+              onPose={setPose}
             />
           </Canvas>
         ) : (
         <Canvas key="overview" orthographic shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]}>
-          <color attach="background" args={['#e8e8e8']} />
           <group scale={[-1, 1, 1]}>
-          <Daylight cx={cx} cz={cz} span={span} way={sunWay} windows={windows} />
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, -0.04, cz]} receiveShadow>
-            <planeGeometry args={[span + 6, span + 6]} />
-            <meshStandardMaterial color="#d4d4d4" />
-          </mesh>
+          <Outdoors cx={cx} cz={cz} span={span} sun={sunWay} lotW={width / 100} lotD={depth / 100} />
+          <Daylight cx={cx} cz={cz} span={span} sun={sunWay} windows={windows} />
           {plan.rooms.map((room) => (
             <KindFloor key={room.id} room={room} />
           ))}

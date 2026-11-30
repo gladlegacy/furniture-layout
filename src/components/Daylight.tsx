@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { Quaternion, Vector3, type DirectionalLight } from 'three'
-import { sunColor, sunPosition, sunVector, windowFacesSun, type CeilingSlab, type SunWay, type WindowLight } from '../layout/sunlight.ts'
+import { sunColor, sunPosition, sunUp, sunVector, windowFacesSun, type CeilingSlab, type SunTime, type WindowLight } from '../layout/sunlight.ts'
 
 export type { CeilingSlab, WindowLight }
 
@@ -8,7 +8,7 @@ export function Daylight({
   cx,
   cz,
   span,
-  way,
+  sun,
   windows,
   ceilings = [],
   openRoof = false,
@@ -16,15 +16,16 @@ export function Daylight({
   cx: number
   cz: number
   span: number
-  way: SunWay
+  sun: SunTime
   windows: WindowLight[]
   ceilings?: CeilingSlab[]
   openRoof?: boolean
 }) {
   const light = useRef<DirectionalLight>(null)
-  const position = useMemo(() => sunPosition(cx, cz, span, way), [cx, cz, span, way])
-  const color = sunColor(way)
-  const sun = useMemo(() => sunVector(way), [way])
+  const position = useMemo(() => sunPosition(cx, cz, span, sun), [cx, cz, span, sun])
+  const color = sunColor(sun)
+  const dir = useMemo(() => sunVector(sun), [sun])
+  const up = sunUp(sun)
 
   useLayoutEffect(() => {
     const node = light.current
@@ -35,12 +36,12 @@ export function Daylight({
 
   return (
     <>
-      <hemisphereLight args={[color, '#cbbca4', 0.82]} />
-      <ambientLight intensity={0.52} color="#f4efe6" />
+      <hemisphereLight args={[color, '#cbbca4', up ? 0.82 : 0.28]} />
+      <ambientLight intensity={up ? 0.52 : 0.22} color={up ? '#f4efe6' : '#d5dbe3'} />
       <directionalLight
         ref={light}
         position={position}
-        intensity={1.7}
+        intensity={up ? 1.7 : 0.15}
         color={color}
         castShadow
         shadow-mapSize-width={2048}
@@ -76,7 +77,7 @@ export function Daylight({
         </mesh>
       ))}
       {windows.map((win, index) => (
-        <LightShaft key={`${win.x}-${win.z}-${index}`} win={win} sun={sun} way={way} />
+        <LightShaft key={`${win.x}-${win.z}-${index}`} win={win} dir={dir} sun={sun} />
       ))}
     </>
   )
@@ -84,23 +85,23 @@ export function Daylight({
 
 function LightShaft({
   win,
+  dir,
   sun,
-  way,
 }: {
   win: WindowLight
-  sun: { x: number; y: number; z: number }
-  way: SunWay
+  dir: { x: number; y: number; z: number }
+  sun: SunTime
 }) {
   const mesh = useMemo(() => {
-    if (!windowFacesSun(win.outwardX, win.outwardZ, way)) return null
-    const dir = new Vector3(-sun.x, -sun.y, -sun.z).normalize()
+    if (!windowFacesSun(win.outwardX, win.outwardZ, sun)) return null
+    const ray = new Vector3(-dir.x, -dir.y, -dir.z).normalize()
     const inward = new Vector3(-win.outwardX, 0, -win.outwardZ)
-    if (dir.dot(inward) < 0.05) return null
-    const length = 1.35 + Math.max(0, dir.dot(inward)) * 1.1
-    const quat = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), dir)
-    const pos = new Vector3(win.x, win.y, win.z).addScaledVector(dir, length / 2)
+    if (ray.dot(inward) < 0.05) return null
+    const length = 1.35 + Math.max(0, ray.dot(inward)) * 1.1
+    const quat = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), ray)
+    const pos = new Vector3(win.x, win.y, win.z).addScaledVector(ray, length / 2)
     return { quat, pos, length }
-  }, [sun, way, win])
+  }, [dir, sun, win])
   if (!mesh) return null
   return (
     <mesh position={mesh.pos} quaternion={mesh.quat} frustumCulled={false} renderOrder={2}>

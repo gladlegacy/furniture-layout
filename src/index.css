@@ -771,39 +771,126 @@ input, select {
 
 .sun-dir {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-family: var(--sans);
   font-weight: 500;
-}
-
-.sun-dir .seg {
-  max-width: 100%;
-}
-
-.sun-dir .seg button {
-  padding: 3px 7px;
-  font-size: 12px;
+  flex: 0 0 auto;
 }
 
 .sun-dir-label {
+  flex: 0 0 2em;
   font-size: 12px;
   color: var(--muted);
-  margin-right: 2px;
 }
 
-.sun-dir button {
-  padding: 3px 7px;
+.sun-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 10.75rem;
   font-size: 12px;
-  font-weight: 500;
-  min-height: 0;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
-.sun-dir button.on {
+.sun-field input[type="date"] {
+  box-sizing: border-box;
+  width: 8.4rem;
+  min-width: 8.4rem;
+  max-width: 8.4rem;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  background: #fff;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: #171717;
+}
+
+.sun-scrub {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 148px;
+  width: 148px;
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.sun-scrub-track {
+  position: relative;
+  display: block;
+  width: 148px;
+  height: 8px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #1e3a5f 0%, #f59e0b 18%, #fde68a 50%, #fb923c 78%, #1e3a5f 100%);
+  box-shadow: inset 0 0 0 1px rgba(23, 23, 23, 0.18);
+}
+
+.sun-scrub-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 99px;
+  background: transparent;
+}
+
+.sun-scrub-thumb {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
   background: #171717;
-  color: #fff;
-  border-color: #171717;
+  box-shadow: 0 0 0 1px #171717;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.sun-clock {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 5.5rem;
+  min-width: 5.5rem;
+  max-width: 5.5rem;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: #171717;
+  text-align: center;
+  cursor: text;
+}
+
+.sun-bearing {
+  display: inline-grid;
+  grid-template-columns: 2.4em 3.2em;
+  align-items: baseline;
+  width: 5.6em;
+  min-width: 5.6em;
+  max-width: 5.6em;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #171717;
+  white-space: nowrap;
+}
+
+.sun-bearing-dir {
+  overflow: hidden;
+}
+
+.sun-bearing-alt {
+  text-align: left;
 }
 
 .compass-sun circle {
@@ -932,6 +1019,71 @@ html.walk-lock figcaption { pointer-events: none; }
   font-weight: 400;
   line-height: 1.45;
   pointer-events: none;
+}
+
+.walk-minimap {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 4;
+  width: 196px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.walk-minimap-frame {
+  display: block;
+  width: 196px;
+  height: auto;
+  overflow: visible;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35));
+}
+
+.walk-minimap-room {
+  stroke: #111;
+  stroke-width: 1.15;
+  opacity: 0.92;
+}
+
+.walk-minimap-room.is-here {
+  stroke: #f4efe4;
+  stroke-width: 1.8;
+  opacity: 1;
+}
+
+.walk-minimap-item {
+  fill: #5c564c;
+  stroke: #2b2823;
+  stroke-width: 0.6;
+  opacity: 0.9;
+}
+
+.walk-minimap-cone {
+  fill: #f4d27a;
+  opacity: 0.22;
+}
+
+.walk-minimap-you {
+  fill: #f4efe4;
+  stroke: #171512;
+  stroke-width: 1;
+}
+
+.walk-minimap-place {
+  display: block;
+  margin-top: 6px;
+  padding: 3px 8px;
+  max-width: 196px;
+  box-sizing: border-box;
+  background: rgba(20, 19, 16, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  color: #f4efe4;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: center;
 }
 .walk-exit { color: var(--muted, #6f6a60); font-size: 12px; }
 .scene.walking figcaption,

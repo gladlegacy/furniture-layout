@@ -3,7 +3,7 @@ import { nextWindowSize } from './pictureWindow.ts'
 import { buildLayouts, sceneForChoice } from './roomLayouts.ts'
 import { generateAll, solve, validate } from './generate.ts'
 import { measureRoom } from './dimensions.ts'
-import { lightsFromOpenings, sunBands, sunPosition, windowFacesSun } from './sunlight.ts'
+import { lightsFromOpenings, minutesOfDay, parseSunClock, sunAtMinutes, sunBands, sunPosition, windowFacesSun } from './sunlight.ts'
 import { setEdgeLength } from './shapeEdit.ts'
 import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, doorSwingPoints, generateUnitPlans, livingCorridorPair, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openLivingCorridorWalls, openSharedWall, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, sharedSpan, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
 import { largestEmpty } from './openArea.ts'
@@ -347,13 +347,22 @@ const bent = setEdgeLength({
   room: { height: 250, outline: [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 120 }, { x: 180, y: 120 }, { x: 180, y: 220 }, { x: 0, y: 220 }] },
 }, 2, 160)
 assert(Math.abs((bent.room.outline[3]?.x ?? 0) - 140) < 0.1 && Math.abs((bent.room.outline[3]?.y ?? 0) - 120) < 0.1, '가로 벽 하나의 길이')
-const southSun = sunPosition(0, 0, 10, 'south')
-assert(southSun[2] < 0 && southSun[1] > 0, '남쪽 햇살은 남쪽 하늘')
-const eastSun = sunPosition(0, 0, 10, 'east')
-assert(eastSun[0] > 0, '동쪽 햇살은 +x')
-assert(windowFacesSun(0, -1, 'south') && !windowFacesSun(0, -1, 'north'), '남쪽 창은 남쪽 햇살을 받음')
-assert(sunBands(0, 0, 400, 300, 'south')[0]?.y === 0, '남쪽 채광 띠는 남쪽 벽')
-assert(sunBands(0, 0, 400, 300, 'east').some((band) => band.x > 200), '동쪽 채광 띠는 동쪽 벽')
+const noonSun = { year: 2026, month: 3, day: 21, hour: 12, minute: 0 }
+const morningSun = { year: 2026, month: 3, day: 21, hour: 8, minute: 0 }
+const nightSun = { year: 2026, month: 3, day: 21, hour: 22, minute: 0 }
+const southSun = sunPosition(0, 0, 10, noonSun)
+assert(southSun[2] < 0 && southSun[1] > 0, '정오 햇살은 남쪽 하늘')
+const eastSun = sunPosition(0, 0, 10, morningSun)
+assert(eastSun[0] > 0, '아침 햇살은 +x')
+assert(windowFacesSun(0, -1, noonSun) && !windowFacesSun(0, -1, nightSun), '남쪽 창은 정오 햇살을 받음')
+assert(sunBands(0, 0, 400, 300, noonSun)[0]?.y === 0, '정오 채광 띠는 남쪽 벽')
+assert(sunBands(0, 0, 400, 300, morningSun).some((band) => band.x > 200), '아침 채광 띠는 동쪽 벽')
+assert(sunBands(0, 0, 400, 300, nightSun).length === 0, '밤에는 채광 띠가 없음')
+assert(minutesOfDay(noonSun) === 720, '정오 분')
+assert(sunAtMinutes(noonSun, 24 * 60 + 5).hour === 0 && sunAtMinutes(noonSun, -5).hour === 23, '시각 스크롤 순환')
+assert(parseSunClock('14:35', noonSun).hour === 14 && parseSunClock('14:35', noonSun).minute === 35, '시각 입력')
+assert(parseSunClock('9:07', noonSun).hour === 9 && parseSunClock('9:07', noonSun).minute === 7, '시각 한 자리 시')
+assert(parseSunClock('8', noonSun).hour === 8 && parseSunClock('8', noonSun).minute === 0, '시각 시만 입력')
 const sampleLights = lightsFromOpenings(createSample().room, createSample().openings.filter((item) => item.kind === 'window'))
 assert(sampleLights.length > 0, '가구 배치 창에서 채광을 만듦')
 console.log('selfCheck ok')

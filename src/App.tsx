@@ -13,7 +13,7 @@ import { toggleSceneWindow } from './layout/pictureWindow.ts'
 import { buildLayouts, choiceNote, type RoomFocus, type RoomFurnishing, type ShownLayout } from './layout/roomLayouts.ts'
 import { deleteOutlineVertex, insertOutlinePoint, moveOutlineVertex, resizeRoom, setEdgeLength } from './layout/shapeEdit.ts'
 import { copyScene, createSample } from './sample.ts'
-import { DEFAULT_SUN, type SunWay } from './layout/sunlight.ts'
+import { DEFAULT_SUN, type SunTime } from './layout/sunlight.ts'
 import type { Scene } from './types.ts'
 import { GOAL_LABEL, uid } from './types.ts'
 
@@ -48,7 +48,7 @@ export default function App() {
   const [furnishings, setFurnishings] = useState<Record<string, RoomFurnishing>>({})
   const [layoutId, setLayoutId] = useState('sleep')
   const [resetKey, setResetKey] = useState(0)
-  const [sunWay, setSunWay] = useState<SunWay>(DEFAULT_SUN)
+  const [sunWay, setSunWay] = useState<SunTime>(DEFAULT_SUN)
   const [tool, setTool] = useState<ShapeTool | null>(null)
   const [pinned, setPinned] = useState<ShownLayout[] | null>(null)
   const [entries, setEntries] = useState<InventoryEntry[]>(() => loadInventory())

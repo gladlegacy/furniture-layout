@@ -6,7 +6,7 @@ import { formatMm, measureRoom, type EdgeMeasure, type TriangleMeasure } from '.
 import { backSegment, furnitureAnchor, furnitureQuad, resizePlaced } from '../layout/geometry.ts'
 import { isPictureWindow } from '../layout/pictureWindow.ts'
 import { alongEdge, boundsOf, getEdge, inwardNormal, pointAt, signedArea, slideOpening, snap10, type Bounds } from '../layout/polygon.ts'
-import { DEFAULT_SUN, sunAzimuth, sunBands, type SunWay } from '../layout/sunlight.ts'
+import { DEFAULT_SUN, sunAzimuth, sunBands, sunBearingLabel, type SunTime } from '../layout/sunlight.ts'
 import { DimValue, DoorSwing, WindowStroke } from './planMarks.tsx'
 import { usePlanZoom } from './usePlanZoom.ts'
 
@@ -48,7 +48,7 @@ type FloorPlanProps = {
   onPictureWindow?: (id: string) => void
   onResizeBox?: (width: number, depth: number) => void
   onResizeEdge?: (index: number, length: number) => void
-  sunWay?: SunWay
+  sunWay?: SunTime
 }
 
 type MoveDrag =
@@ -374,7 +374,7 @@ function PlanSunlight({
   X: (x: number) => number
   Y: (y: number) => number
   scale: number
-  way: SunWay
+  way: SunTime
 }) {
   const box = boundsOf(outline)
   const bands = sunBands(box.minX, box.minY, box.width, box.depth, way)
@@ -395,6 +395,7 @@ function PlanSunlight({
         <path d="M0 16 L12 44 L0 50 Z" />
         <g className="compass-sun" transform={`translate(${Math.sin(rad) * 22} ${36 - Math.cos(rad) * 22})`}>
           <circle r="5" />
+          <title>{`채광 ${sunBearingLabel(way)}`}</title>
         </g>
       </g>
     </g>

@@ -111,6 +111,90 @@ export function fabricMap() {
   return fabric
 }
 
+const grass = canvas(256, (ctx, size) => {
+  ctx.fillStyle = '#4f7a3c'
+  ctx.fillRect(0, 0, size, size)
+  for (let i = 0; i < 2200; i++) {
+    const x = Math.random() * size
+    const y = Math.random() * size
+    ctx.fillStyle = i % 3 === 0 ? '#6a9450' : i % 3 === 1 ? '#3d6230' : '#587e42'
+    ctx.fillRect(x, y, 1.6, 3.4)
+  }
+  noise(ctx, size, 12)
+})
+
+const asphalt = canvas(256, (ctx, size) => {
+  ctx.fillStyle = '#6d6a66'
+  ctx.fillRect(0, 0, size, size)
+  ctx.fillStyle = 'rgba(255,255,255,0.05)'
+  ctx.fillRect(size * 0.48, 0, 6, size)
+  noise(ctx, size, 16)
+})
+
+const pavement = canvas(256, (ctx, size) => {
+  ctx.fillStyle = '#c5c0b6'
+  ctx.fillRect(0, 0, size, size)
+  const step = 64
+  ctx.strokeStyle = 'rgba(90, 86, 78, 0.22)'
+  ctx.lineWidth = 2
+  for (let y = 0; y < size; y += step) {
+    for (let x = 0; x < size; x += step) {
+      ctx.strokeRect(x + 1, y + 1, step - 2, step - 2)
+    }
+  }
+  noise(ctx, size, 10)
+})
+
+export function grassMap(repeatX: number, repeatY: number) {
+  const map = grass.clone()
+  map.wrapS = RepeatWrapping
+  map.wrapT = RepeatWrapping
+  map.repeat.set(Math.max(4, repeatX), Math.max(4, repeatY))
+  map.needsUpdate = true
+  return map
+}
+
+export function asphaltMap(repeatX: number, repeatY: number) {
+  const map = asphalt.clone()
+  map.wrapS = RepeatWrapping
+  map.wrapT = RepeatWrapping
+  map.repeat.set(Math.max(2, repeatX), Math.max(2, repeatY))
+  map.needsUpdate = true
+  return map
+}
+
+const facade = canvas(256, (ctx, size) => {
+  ctx.fillStyle = '#d4cdc2'
+  ctx.fillRect(0, 0, size, size)
+  for (let y = 18; y < size - 8; y += 42) {
+    for (let x = 10; x < size - 8; x += 32) {
+      ctx.fillStyle = '#7e96a6'
+      ctx.fillRect(x, y, 16, 22)
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'
+      ctx.fillRect(x, y, 16, 7)
+    }
+  }
+  noise(ctx, size, 8)
+})
+
+export function facadeMap(repeatX: number, repeatY: number) {
+  const map = facade.clone()
+  map.wrapS = RepeatWrapping
+  map.wrapT = RepeatWrapping
+  map.repeat.set(Math.max(1.2, repeatX), Math.max(1.6, repeatY))
+  map.needsUpdate = true
+  return map
+}
+
+export function pavementMap(repeatX: number, repeatY: number) {
+  const map = pavement.clone()
+  map.wrapS = RepeatWrapping
+  map.wrapT = RepeatWrapping
+  map.repeat.set(Math.max(2, repeatX), Math.max(2, repeatY))
+  map.needsUpdate = true
+  return map
+}
+
 export const WALL_PAINT = '#f4f0e8'
 export const SKIRT = '#8d7354'
 export const GLASS = '#9eb8c4'

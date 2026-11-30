@@ -4,11 +4,13 @@ import { DoubleSide, Euler, NoToneMapping, Plane, Raycaster, Shape, Vector2, Vec
 import type { Opening, Placed, Room } from '../types.ts'
 import { isInside } from '../layout/geometry.ts'
 import { boundsOf, getEdge, nearestEdgePoint, pointInPolygon, signedArea } from '../layout/polygon.ts'
-import { lightsFromOpenings, type SunWay } from '../layout/sunlight.ts'
+import { lightsFromOpenings, type SunTime } from '../layout/sunlight.ts'
 import { Daylight } from './Daylight.tsx'
+import { Outdoors } from './Outdoors.tsx'
 import { DoorModel, FurnitureModel } from './Furniture3D.tsx'
 import { GLASS, SKIRT, WALL_PAINT, woodFloorMap } from './sceneMaterials.ts'
 import { SunControls } from './SunControls.tsx'
+import { poseMoved, WalkMinimap, type WalkPose } from './WalkMinimap.tsx'
 
 type SceneProps = {
   room: Room
@@ -16,8 +18,8 @@ type SceneProps = {
   placed: Placed[]
   resetKey: number
   onReset: () => void
-  sunWay: SunWay
-  onSunWay: (way: SunWay) => void
+  sunWay: SunTime
+  onSunWay: (sun: SunTime) => void
   onMoveFurniture?: (id: string, x: number, y: number) => void
 }
 
@@ -38,6 +40,7 @@ export function RoomScene3D({ room, openings, placed, resetKey, onReset, sunWay,
     [box.depth, box.width, cx, cz, room.height],
   )
   const [walking, setWalking] = useState(false)
+  const [pose, setPose] = useState<WalkPose | null>(null)
   const [held, setHeld] = useState<{ id: string; x: number; y: number } | null>(null)
   const walkingRef = useRef(false)
   const shown = useMemo(
@@ -77,7 +80,8 @@ export function RoomScene3D({ room, openings, placed, resetKey, onReset, sunWay,
   }, [walking])
   const world = (
     <group scale={[-1, 1, 1]}>
-      <Daylight cx={cx} cz={cz} span={span} way={sunWay} windows={windows} ceilings={walking ? roofs : []} />
+      <Outdoors cx={cx} cz={cz} span={span} sun={sunWay} lotW={box.width / 100} lotD={box.depth / 100} wide={walking} />
+      <Daylight cx={cx} cz={cz} span={span} sun={sunWay} windows={windows} ceilings={walking ? roofs : []} />
       <Floor room={room} />
       <Walls room={room} openings={openings} />
       {shown.map((item) => (
@@ -93,23 +97,29 @@ export function RoomScene3D({ room, openings, placed, resetKey, onReset, sunWay,
           <span className="walk-exit">Esc로 나가기</span>
         ) : (
           <span className="scene-tools">
-            <SunControls way={sunWay} onChange={onSunWay} />
+            <SunControls sun={sunWay} onChange={onSunWay} />
             <button type="button" onClick={onReset}>기본 각도</button>
           </span>
         )}
       </figcaption>
       <div className="canvas-wrap">
-        {walking && <span className="walk-place">현재 위치 · 방 안</span>}
+        {walking && (
+          <WalkMinimap
+            outline={room.outline}
+            items={placed}
+            pose={pose}
+            bounds={box}
+            place="방 안"
+          />
+        )}
         {walking && <span className="walk-cross" aria-hidden="true" />}
         {walking ? (
-          <Canvas key="walk" orthographic={false} shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]} camera={{ fov: 68, near: 0.08, far: 40, position: [-cx, EYE, cz] }}>
-            <color attach="background" args={['#e8e8e8']} />
+          <Canvas key="walk" orthographic={false} shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]} camera={{ fov: 68, near: 0.08, far: 220, position: [-cx, EYE, cz] }}>
             {world}
-            <RoomWalker room={room} placed={placed} onExit={leaveWalk} />
+            <RoomWalker room={room} placed={placed} onExit={leaveWalk} onPose={setPose} />
           </Canvas>
         ) : (
           <Canvas orthographic shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]}>
-            <color attach="background" args={['#e8e8e8']} />
             {world}
             <OverviewPointer room={room} placed={placed} onWalk={beginWalk} onMove={onMoveFurniture} onHeld={setHeld} />
             <CameraRig room={room} resetKey={resetKey} />
@@ -138,10 +148,6 @@ function Floor({ room }: { room: Room }) {
   }, [room.outline])
   return (
     <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[(box.minX + box.maxX) / 200, -0.08, (box.minY + box.maxY) / 200]} receiveShadow>
-        <planeGeometry args={[40, 40]} />
-        <meshStandardMaterial color="#cfc8be" roughness={0.9} />
-      </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
         <shapeGeometry args={[shape]} />
         <meshStandardMaterial map={map} roughness={0.78} side={DoubleSide} />
@@ -164,8 +170,8 @@ function CameraRig({ room, resetKey }: { room: Room; resetKey: number }) {
       const span = Math.max(box.width, box.depth) / 100
       const dist = span * 0.78
       camera.position.set(cx + dist, span * 1.85, cz - dist)
-      camera.near = -80
-      camera.far = 80
+      camera.near = -220
+      camera.far = 220
       camera.zoom = Math.min(size.width, size.height) / (span * 1.72)
       camera.updateProjectionMatrix()
       camera.lookAt(cx, cy, cz)
@@ -195,11 +201,14 @@ function roomStart(room: Room, placed: Placed[]): { x: number; y: number } {
   return { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
 }
 
-function RoomWalker({ room, placed, onExit }: { room: Room; placed: Placed[]; onExit: () => void }) {
+function RoomWalker({ room, placed, onExit, onPose }: { room: Room; placed: Placed[]; onExit: () => void; onPose: (pose: WalkPose) => void }) {
   const camera = useThree((state) => state.camera)
   const keys = useRef(new Set<string>())
   const look = useRef({ yaw: 0, pitch: 0 })
   const pos = useRef({ x: 0, y: 0 })
+  const lastPose = useRef<WalkPose | null>(null)
+  const onPoseRef = useRef(onPose)
+  onPoseRef.current = onPose
 
   useLayoutEffect(() => {
     const start = roomStart(room, placed)
@@ -211,6 +220,9 @@ function RoomWalker({ room, placed, onExit }: { room: Room; placed: Placed[]; on
     look.current.pitch = 0
     camera.position.set(-start.x / 100, EYE, start.y / 100)
     camera.lookAt(-cx / 100, EYE, cz / 100)
+    const startPose = { x: start.x, y: start.y, yaw: look.current.yaw }
+    lastPose.current = startPose
+    onPoseRef.current(startPose)
   }, [camera, placed, room])
 
   useEffect(() => {
@@ -279,6 +291,11 @@ function RoomWalker({ room, placed, onExit }: { room: Room; placed: Placed[]; on
     const { x, y } = pos.current
     camera.position.set(-x / 100, EYE, y / 100)
     camera.lookAt(-x / 100 - Math.sin(yaw), EYE + look.current.pitch, y / 100 + Math.cos(yaw))
+    const nextPose = { x, y, yaw }
+    if (poseMoved(lastPose.current, nextPose)) {
+      lastPose.current = nextPose
+      onPoseRef.current(nextPose)
+    }
   })
 
   return null

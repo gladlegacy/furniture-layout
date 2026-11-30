@@ -5,8 +5,9 @@ import { isPictureWindow } from '../layout/pictureWindow.ts'
 import { doorSwingPoints, joinMinSpan, livingCorridorPair, neighborOnSegment, neighborsAcrossDoor, passageSpans, roomBoxFits, roomDoors, roomFits, settleRoom, wallLinks, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom, type UnitRoomKind } from '../layout/unitPlan.ts'
 import type { FurnitureType, Placed, Wall } from '../types.ts'
 import { FURNITURE_LABEL } from '../types.ts'
-import { DEFAULT_SUN, sunAzimuth, sunBands, type SunWay } from '../layout/sunlight.ts'
+import { DEFAULT_SUN, sunAzimuth, sunBands, sunBearingLabel, type SunTime } from '../layout/sunlight.ts'
 import { DimValue, DoorSwing, WindowStroke } from './planMarks.tsx'
+import { SunControls } from './SunControls.tsx'
 import { usePlanZoom } from './usePlanZoom.ts'
 
 const FURNITURE_FILL: Record<FurnitureType, string> = {
@@ -112,6 +113,7 @@ export function UnitPlan2D({
   onPictureWindow,
   furnitureByRoom,
   sunWay = DEFAULT_SUN,
+  onSunWay,
 }: {
   plan: UnitPlan
   width: number
@@ -141,7 +143,8 @@ export function UnitPlan2D({
   canRedo?: boolean
   onPictureWindow?: (roomId: string) => void
   furnitureByRoom?: Record<string, Placed[]>
-  sunWay?: SunWay
+  sunWay?: SunTime
+  onSunWay?: (sun: SunTime) => void
 }) {
   const dragRef = useRef<Drag | null>(null)
   const roomDragRef = useRef<RoomDrag | null>(null)
@@ -409,6 +412,7 @@ export function UnitPlan2D({
       <figcaption>
         <span>배치 시안</span>
         <span className="plan-zoom">
+          {onSunWay && <SunControls sun={sunWay} onChange={onSunWay} />}
           <span className="seg">
             <button type="button" onClick={onUndo} disabled={!canUndo}>되돌리기</button>
             <button type="button" onClick={onRedo} disabled={!canRedo}>다시 실행</button>
@@ -1281,7 +1285,7 @@ function Sunlight({
   scale: number
   X: (value: number) => number
   Y: (value: number) => number
-  way: SunWay
+  way: SunTime
 }) {
   const bands = sunBands(0, 0, width, depth, way)
   const az = sunAzimuth(way)
@@ -1301,7 +1305,7 @@ function Sunlight({
         <path d="M0 16 L12 44 L0 50 Z" />
         <g className="compass-sun" transform={`translate(${sx} ${36 + sy})`}>
           <circle r="5" />
-          <title>{`채광 ${way}`}</title>
+          <title>{`채광 ${sunBearingLabel(way)}`}</title>
         </g>
       </g>
     </g>

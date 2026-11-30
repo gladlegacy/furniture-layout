@@ -2,56 +2,165 @@ import type { Opening, Room, Wall } from '../types.ts'
 import { getEdge, inwardNormal, signedArea } from './polygon.ts'
 import type { UnitRoom } from './unitPlan.ts'
 
-export type SunWay = 'east' | 'southeast' | 'south' | 'southwest' | 'west' | 'northwest' | 'north' | 'northeast'
-
-export const SUN_WAYS: { id: SunWay; label: string; azimuth: number }[] = [
-  { id: 'east', label: '동', azimuth: 90 },
-  { id: 'southeast', label: '남동', azimuth: 135 },
-  { id: 'south', label: '남', azimuth: 180 },
-  { id: 'southwest', label: '남서', azimuth: 225 },
-  { id: 'west', label: '서', azimuth: 270 },
-  { id: 'northwest', label: '북서', azimuth: 315 },
-  { id: 'north', label: '북', azimuth: 0 },
-  { id: 'northeast', label: '북동', azimuth: 45 },
-]
-
-export const DEFAULT_SUN: SunWay = 'south'
-
-export function sunAzimuth(way: SunWay): number {
-  return SUN_WAYS.find((item) => item.id === way)?.azimuth ?? 180
+/** Clock time plus calendar date. Solar position is computed for Seoul. */
+export type SunTime = {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
 }
 
-export function sunAltitude(way: SunWay): number {
-  if (way === 'south') return 46
-  if (way === 'southeast' || way === 'southwest') return 40
-  if (way === 'east' || way === 'west') return 34
-  if (way === 'northeast' || way === 'northwest') return 30
-  return 28
+export const SEOUL = { lat: 37.5665, lng: 126.9780, tz: 9 }
+
+export const DEFAULT_SUN: SunTime = { year: 2026, month: 3, day: 21, hour: 12, minute: 0 }
+
+const BEARINGS = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'] as const
+
+export function pad2(value: number): string {
+  return String(Math.max(0, Math.floor(value))).padStart(2, '0')
 }
 
-export function sunVector(way: SunWay): { x: number; y: number; z: number } {
-  const az = (sunAzimuth(way) * Math.PI) / 180
-  const alt = (sunAltitude(way) * Math.PI) / 180
+export function formatSunClock(sun: SunTime): string {
+  return `${pad2(sun.hour)}:${pad2(sun.minute)}`
+}
+
+export function minutesOfDay(sun: SunTime): number {
+  const next = clampSunTime(sun)
+  return next.hour * 60 + next.minute
+}
+
+export function sunAtMinutes(sun: SunTime, minutes: number): SunTime {
+  const wrapped = ((Math.round(minutes) % 1440) + 1440) % 1440
+  return clampSunTime({ ...sun, hour: Math.floor(wrapped / 60), minute: wrapped % 60 })
+}
+
+export function formatSunDate(sun: SunTime): string {
+  return `${sun.year}-${pad2(sun.month)}-${pad2(sun.day)}`
+}
+
+export function parseSunClock(value: string, sun: SunTime): SunTime {
+  const match = /^(\d{1,2})(?::(\d{1,2}))?$/.exec(value.trim())
+  if (!match) return sun
+  return clampSunTime({ ...sun, hour: Number(match[1]), minute: match[2] == null ? 0 : Number(match[2]) })
+}
+
+export function parseSunDate(value: string, sun: SunTime): SunTime {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim())
+  if (!match) return sun
+  return clampSunTime({ ...sun, year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) })
+}
+
+export function clampSunTime(sun: SunTime): SunTime {
+  const year = Number.isFinite(sun.year) ? Math.min(2100, Math.max(1900, Math.round(sun.year))) : 2026
+  const month = Math.min(12, Math.max(1, Math.round(sun.month) || 1))
+  const last = new Date(year, month, 0).getDate()
+  const day = Math.min(last, Math.max(1, Math.round(sun.day) || 1))
+  const hour = Math.min(23, Math.max(0, Math.round(sun.hour) || 0))
+  const minute = Math.min(59, Math.max(0, Math.round(sun.minute) || 0))
+  return { year, month, day, hour, minute }
+}
+
+export type SolarPosition = { azimuth: number; altitude: number }
+
+/** NOAA solar geometry. Azimuth is degrees clockwise from north. */
+export function solarPosition(sun: SunTime): SolarPosition {
+  const { year, month, day, hour, minute } = clampSunTime(sun)
+  const start = Date.UTC(year, 0, 0)
+  const now = Date.UTC(year, month - 1, day)
+  const n = (now - start) / 86400000
+  const clock = hour + minute / 60
+  const gamma = (2 * Math.PI / 365) * (n - 1 + (clock - 12) / 24)
+  const eqTime = 229.18 * (
+    0.000075
+    + 0.001868 * Math.cos(gamma)
+    - 0.032077 * Math.sin(gamma)
+    - 0.014615 * Math.cos(2 * gamma)
+    - 0.040849 * Math.sin(2 * gamma)
+  )
+  const decl = (
+    0.006918
+    - 0.399912 * Math.cos(gamma)
+    + 0.070257 * Math.sin(gamma)
+    - 0.006758 * Math.cos(2 * gamma)
+    + 0.000907 * Math.sin(2 * gamma)
+    - 0.002697 * Math.cos(3 * gamma)
+    + 0.00148 * Math.sin(3 * gamma)
+  )
+  const timeOffset = eqTime + 4 * SEOUL.lng - 60 * SEOUL.tz
+  const trueSolar = clock * 60 + timeOffset
+  const hourAngle = trueSolar / 4 - 180
+  const lat = (SEOUL.lat * Math.PI) / 180
+  const ha = (hourAngle * Math.PI) / 180
+  const sinAlt = Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(ha)
+  const altitude = Math.asin(clamp(sinAlt, -1, 1))
+  const cosAz = (Math.sin(decl) - Math.sin(lat) * Math.sin(altitude)) / Math.max(1e-6, Math.cos(lat) * Math.cos(altitude))
+  let azimuth = Math.acos(clamp(cosAz, -1, 1))
+  if (hourAngle > 0) azimuth = 2 * Math.PI - azimuth
+  return {
+    azimuth: (azimuth * 180) / Math.PI,
+    altitude: (altitude * 180) / Math.PI,
+  }
+}
+
+export function sunAzimuth(sun: SunTime): number {
+  return solarPosition(sun).azimuth
+}
+
+export function sunAltitude(sun: SunTime): number {
+  return solarPosition(sun).altitude
+}
+
+export function sunUp(sun: SunTime): boolean {
+  return solarPosition(sun).altitude > 0
+}
+
+export function sunBearingParts(sun: SunTime): { dir: string; altitude: string } {
+  const { azimuth, altitude } = solarPosition(sun)
+  if (altitude <= 0) return { dir: '일몰', altitude: '' }
+  const index = Math.round(azimuth / 45) % 8
+  return { dir: BEARINGS[index] ?? '남', altitude: `${Math.round(altitude)}°` }
+}
+
+export function sunBearingLabel(sun: SunTime): string {
+  const { dir, altitude } = sunBearingParts(sun)
+  return altitude ? `${dir} ${altitude}` : dir
+}
+
+export function sunVector(sun: SunTime): { x: number; y: number; z: number } {
+  const { azimuth, altitude } = solarPosition(sun)
+  const az = (azimuth * Math.PI) / 180
+  const alt = (Math.max(altitude, 0) * Math.PI) / 180
   const reach = Math.cos(alt)
   return { x: Math.sin(az) * reach, y: Math.sin(alt), z: Math.cos(az) * reach }
 }
 
-export function sunPosition(cx: number, cz: number, span: number, way: SunWay): [number, number, number] {
-  const v = sunVector(way)
+export function sunPosition(cx: number, cz: number, span: number, sun: SunTime): [number, number, number] {
+  const v = sunVector(sun)
   const dist = Math.max(span * 1.85, 6)
-  return [cx + v.x * dist, v.y * dist, cz + v.z * dist]
+  const height = sunUp(sun) ? v.y * dist : -Math.abs(dist * 0.15)
+  return [cx + v.x * dist, height, cz + v.z * dist]
 }
 
-export function sunColor(way: SunWay): string {
-  if (way === 'west' || way === 'southwest') return '#ffb56a'
-  if (way === 'east' || way === 'southeast') return '#ffe3a3'
-  if (way === 'north' || way === 'northeast' || way === 'northwest') return '#dbe7f4'
+export function sunColor(sun: SunTime): string {
+  const { azimuth, altitude } = solarPosition(sun)
+  if (altitude <= 0) return '#9aa7b8'
+  if (altitude < 10) return '#ff8a3a'
+  if (altitude < 22) return '#ffb56a'
+  const east = Math.sin((azimuth * Math.PI) / 180)
+  if (east > 0.35) return '#ffe3a3'
+  if (east < -0.35) return '#ffb56a'
   return '#ffd89a'
 }
 
-export function windowFacesSun(outwardX: number, outwardZ: number, way: SunWay): boolean {
-  const v = sunVector(way)
+export function windowFacesSun(outwardX: number, outwardZ: number, sun: SunTime): boolean {
+  if (!sunUp(sun)) return false
+  const v = sunVector(sun)
   return outwardX * v.x + outwardZ * v.z > 0.18
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
 }
 
 export type WindowLight = {
@@ -74,17 +183,20 @@ export type CeilingSlab = {
 
 export type SunBand = { x: number; y: number; w: number; d: number }
 
-export function sunBands(minX: number, minY: number, width: number, depth: number, way: SunWay): SunBand[] {
-  const reach = Math.min(110, Math.max(36, Math.min(width, depth) * 0.16))
-  const east = way.includes('east')
-  const west = way.includes('west')
-  const north = way === 'north' || way === 'northeast' || way === 'northwest'
-  const south = way === 'south' || way === 'southeast' || way === 'southwest'
+export function sunBands(minX: number, minY: number, width: number, depth: number, sun: SunTime): SunBand[] {
+  const { azimuth, altitude } = solarPosition(sun)
+  if (altitude <= 0) return []
+  const alt = (altitude * Math.PI) / 180
+  const floorReach = 250 / Math.max(Math.tan(alt), 0.22)
+  const reach = Math.min(Math.min(width, depth) * 0.42, Math.max(28, floorReach))
+  const east = Math.sin((azimuth * Math.PI) / 180)
+  const north = Math.cos((azimuth * Math.PI) / 180)
   const bands: SunBand[] = []
-  if (south) bands.push({ x: minX, y: minY, w: width, d: reach })
-  if (north) bands.push({ x: minX, y: minY + depth - reach, w: width, d: reach })
-  if (west) bands.push({ x: minX, y: minY, w: reach, d: depth })
-  if (east) bands.push({ x: minX + width - reach, y: minY, w: reach, d: depth })
+  const thick = (weight: number) => Math.max(18, reach * Math.min(1, 0.35 + Math.abs(weight)))
+  if (north < -0.12) bands.push({ x: minX, y: minY, w: width, d: thick(-north) })
+  if (north > 0.12) bands.push({ x: minX, y: minY + depth - thick(north), w: width, d: thick(north) })
+  if (east < -0.12) bands.push({ x: minX, y: minY, w: thick(-east), d: depth })
+  if (east > 0.12) bands.push({ x: minX + width - thick(east), y: minY, w: thick(east), d: depth })
   return bands
 }
 

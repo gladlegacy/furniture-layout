@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { DEFAULT_SUN, type SunWay } from '../layout/sunlight.ts'
+import { DEFAULT_SUN, type SunTime } from '../layout/sunlight.ts'
 import type { InventoryEntry } from '../inventory.ts'
 import { addInventory, renameInventory } from '../inventory.ts'
 import {
@@ -78,7 +78,7 @@ export function UnitWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [walkRoomId, setWalkRoomId] = useState<string | null>(null)
-  const [sunWay, setSunWay] = useState<SunWay>(DEFAULT_SUN)
+  const [sunWay, setSunWay] = useState<SunTime>(DEFAULT_SUN)
   const walkingRef = useRef(false)
   const lockedOnce = useRef(false)
   const fullscreenOnce = useRef(false)
@@ -416,6 +416,7 @@ export function UnitWorkspace({
               width={bounds.width}
               depth={bounds.depth}
               sunWay={sunWay}
+              onSunWay={setSunWay}
               onUndo={undoPlan}
               onRedo={redoPlan}
               canUndo={history.canUndo}
