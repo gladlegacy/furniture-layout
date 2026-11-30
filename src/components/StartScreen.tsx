@@ -1,3 +1,5 @@
+import { ArchMark } from '../brand/ArchMark.tsx'
+
 type WorkMode = 'furniture' | 'unit'
 
 export function StartScreen({ onChoose }: { onChoose: (mode: WorkMode) => void }) {
@@ -5,69 +7,128 @@ export function StartScreen({ onChoose }: { onChoose: (mode: WorkMode) => void }
     <section className="start">
       <div className="start-copy">
         <p className="start-kicker">서울과학기술대학교 건축공학전공</p>
-        <h1>가구배치</h1>
-        <p>방의 크기를 정하고 가구를 놓거나, 평면 시안에서 공간을 이어 붙입니다.</p>
+        <div className="start-wordmark">
+          <ArchMark className="start-mark" />
+          <h1>archlayout</h1>
+        </div>
+        <p className="start-lead">
+          평면을 그리고, 가구를 놓고, 자른 자리에서 단면으로 확인합니다.
+        </p>
         <div className="start-choices">
           <button type="button" onClick={() => onChoose('furniture')}>
+            <span className="start-choice-index">01</span>
             <strong>가구 배치</strong>
-            <span>방 모양과 문, 창문을 정하고 가구를 놓습니다.</span>
+            <span>방의 크기와 문·창을 정하고, 가구를 놓고 걸어 봅니다.</span>
           </button>
           <button type="button" onClick={() => onChoose('unit')}>
+            <span className="start-choice-index">02</span>
             <strong>평면 시안</strong>
-            <span>칸을 옮기고 가로와 세로를 바꿉니다.</span>
+            <span>칸을 이어 붙이고, 자른 위치에서 단면도를 만듭니다.</span>
           </button>
         </div>
       </div>
       <div className="start-preview" aria-hidden="true">
-        <FloorDrawing />
+        <SheetDrawing />
       </div>
     </section>
   )
 }
 
-function FloorDrawing() {
+function SheetDrawing() {
   return (
-    <svg className="start-art" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
-      <rect width="1440" height="900" fill="#ececec" />
-      <g fill="#f7f7f7" stroke="#171717" strokeWidth="10">
-        <rect x="80" y="70" width="540" height="340" />
-        <rect x="620" y="70" width="280" height="230" />
-        <rect x="900" y="70" width="460" height="400" />
-        <rect x="80" y="410" width="820" height="420" />
-        <rect x="900" y="470" width="460" height="360" />
-      </g>
-      <g fill="none" stroke="#171717" strokeWidth="10">
-        <path d="M620 300V410" />
-        <path d="M900 470V410" />
-        <path d="M80 410H250" />
-        <path d="M390 410H900" />
-      </g>
-      <g fill="none" stroke="#a3a3a3" strokeWidth="2">
-        <path d="M180 70v16M430 70v16M180 86h250" />
-        <path d="M1360 160h-16M1360 320h-16M1344 160v160" />
-        <path d="M180 830v-16M500 830v-16M180 814h320" />
-      </g>
-      <g fill="none" stroke="#171717" strokeWidth="2">
-        <path d="M250 410A72 72 0 0 0 322 338" />
-        <path d="M250 410h72" />
-        <path d="M1040 790A70 70 0 0 1 1110 720" />
-        <path d="M1040 790h70" />
-        <path d="M1180 830A78 78 0 0 0 1258 752" />
-        <path d="M1180 830h78" />
-      </g>
-      <g fill="#e7e7e7" stroke="#171717" strokeWidth="2">
-        <rect x="140" y="120" width="240" height="200" />
-        <rect x="160" y="140" width="70" height="36" />
-        <rect x="250" y="140" width="70" height="36" />
-        <rect x="960" y="110" width="360" height="28" />
-        <rect x="1020" y="190" width="160" height="90" />
-        <rect x="220" y="560" width="380" height="180" />
-        <rect x="260" y="600" width="280" height="70" />
-        <rect x="300" y="690" width="170" height="28" />
-      </g>
-      <g fill="#fff" stroke="#171717" strokeWidth="2">
-        <rect x="980" y="690" width="180" height="28" />
-        <circle cx="1230" cy="640" r="22" />
+    <svg className="start-art" viewBox="0 0 980 740" preserveAspectRatio="xMidYMid meet">
+      <rect width="980" height="740" fill="#EFE8DC" />
+      <defs>
+        <pattern id="start-dots" width="28" height="28" patternUnits="userSpaceOnUse">
+          <circle cx="1" cy="1" r="0.9" fill="#D4C8B6" />
+        </pattern>
+      </defs>
+      <rect width="980" height="740" fill="url(#start-dots)" />
+
+      <g transform="translate(48 36)">
+        <rect x="6" y="8" width="878" height="652" fill="#C9BDAA" />
+        <rect width="878" height="652" fill="#FFFDF8" stroke="#1C1916" strokeWidth="1.2" />
+
+        <text x="24" y="32" fill="#8A7F72" fontSize="11" letterSpacing="2.2" fontFamily="Pretendard, sans-serif">
+          UNIT PLAN  ·  SECTION A–A′  ·  1:100
+        </text>
+        <path stroke="#E4D9C8" d="M24 44h830" />
+
+        <g transform="translate(32 68)">
+          <text x="0" y="0" fill="#1C1916" fontSize="13" fontWeight="700" fontFamily="Pretendard, sans-serif">PLAN</text>
+          <g transform="translate(0 16)" fill="#F4EFE6" stroke="#1C1916" strokeWidth="6.5">
+            <path d="M16 16h268v148H172v136H16z" />
+          </g>
+          <g transform="translate(0 16)" fill="none" stroke="#1C1916" strokeWidth="2">
+            <path d="M102 164v32" />
+            <path d="M172 164H102" />
+          </g>
+          <g transform="translate(0 16)" fill="#E8E0D2" stroke="#1C1916" strokeWidth="1.3">
+            <rect x="36" y="38" width="104" height="46" />
+            <rect x="42" y="44" width="32" height="14" />
+            <rect x="80" y="44" width="32" height="14" />
+            <rect x="192" y="36" width="72" height="24" />
+            <rect x="40" y="200" width="108" height="56" />
+            <rect x="52" y="214" width="84" height="20" />
+          </g>
+          <g transform="translate(0 16)" fill="none" stroke="#1C1916" strokeWidth="1.3">
+            <path d="M102 164A36 36 0 0 0 138 128" />
+            <path d="M102 164h36" />
+          </g>
+          <g fill="#8A7F72" fontSize="11" fontFamily="Pretendard, sans-serif">
+            <text x="72" y="132">거실</text>
+            <text x="208" y="104">주방</text>
+            <text x="72" y="236">침실</text>
+          </g>
+          <g stroke="#C45C26" fill="none" strokeWidth="2">
+            <path d="M148 68v258" />
+            <path d="M139 68h18M139 326h18" />
+          </g>
+          <g fill="#C45C26" fontSize="12" fontFamily="Pretendard, sans-serif" fontWeight="700">
+            <text x="160" y="76">A</text>
+            <text x="160" y="328">A′</text>
+          </g>
+          <g fill="none" stroke="#B7AB9A" strokeWidth="1.1">
+            <path d="M16 16v-14M284 16v-14M16 2h268" />
+            <path d="M16 300h-14M16 16h-14M2 16v284" />
+          </g>
+        </g>
+
+        <g transform="translate(360 68)">
+          <text x="0" y="0" fill="#1C1916" fontSize="13" fontWeight="700" fontFamily="Pretendard, sans-serif">SECTION A–A′</text>
+          <g transform="translate(8 36)">
+            <path fill="#E8E0D2" d="M0 236h470v32H0z" />
+            <path fill="#1C1916" d="M36 78h16v158H36zM406 78h16v158H406z" />
+            <path fill="#C9BDAA" d="M52 78h354v11H52zM52 225h354v11H52z" />
+            <path fill="#F4EFE6" stroke="#1C1916" strokeWidth="1.3" d="M52 89h354v136H52z" />
+            <path fill="#DCE8E2" d="M52 168h354v57H52z" />
+            <path fill="#E8E0D2" stroke="#1C1916" strokeWidth="1.2" d="M118 184h88v38H118z" />
+            <path fill="none" stroke="#1C1916" strokeWidth="1.3" d="M228 89v36M214 125h28" />
+            <path fill="none" stroke="#C45C26" strokeWidth="2" strokeDasharray="5 4" d="M220 58v188" />
+            <g fill="none" stroke="#B7AB9A" strokeWidth="1.1">
+              <path d="M36 78h-16M36 236h-16M20 78v158" />
+            </g>
+            <g fill="#8A7F72" fontSize="11" fontFamily="Pretendard, sans-serif">
+              <text x="62" y="108">SL +2.4</text>
+              <text x="62" y="218">FL ±0.0</text>
+            </g>
+          </g>
+        </g>
+
+        <g transform="translate(32 430)">
+          <rect width="210" height="110" fill="none" stroke="#1C1916" strokeWidth="1.1" />
+          <path stroke="#1C1916" d="M0 26h210M142 26v84" />
+          <text x="12" y="18" fill="#1C1916" fontSize="11" fontWeight="700" fontFamily="Pretendard, sans-serif">archlayout</text>
+          <text x="12" y="48" fill="#8A7F72" fontSize="10" fontFamily="Pretendard, sans-serif">UNIT 01</text>
+          <text x="12" y="66" fill="#8A7F72" fontSize="10" fontFamily="Pretendard, sans-serif">PLAN + SECTION</text>
+          <text x="12" y="84" fill="#8A7F72" fontSize="10" fontFamily="Pretendard, sans-serif">SCALE  1:100</text>
+          <text x="12" y="102" fill="#C45C26" fontSize="10" fontFamily="Pretendard, sans-serif">CUT A–A′</text>
+          <g transform="translate(158 44)">
+            <rect width="36" height="36" rx="8" fill="#1C1916" />
+            <path fill="#EDE6D9" d="M8 8h20v9H16.8V28H8z" />
+            <path stroke="#C45C26" strokeWidth="1.4" d="M18 5v26" />
+          </g>
+        </g>
       </g>
     </svg>
   )

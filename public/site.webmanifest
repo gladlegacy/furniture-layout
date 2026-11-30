@@ -1,0 +1,15 @@
+{
+  "name": "archlayout",
+  "short_name": "archlayout",
+  "description": "평면을 그리고, 가구를 놓고, 단면으로 확인합니다.",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#F4EFE6",
+  "theme_color": "#1C1916",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

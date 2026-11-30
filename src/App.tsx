@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ArchMark } from './brand/ArchMark.tsx'
 import { Editor } from './components/Editor.tsx'
 import { StartScreen } from './components/StartScreen.tsx'
 import { FloorPlan2D, type ShapeTool } from './components/FloorPlan2D.tsx'
@@ -150,11 +151,8 @@ export default function App() {
           <button type="button" className="home-back" onClick={() => setMode(null)}>시작 화면</button>
         )}
         <div className="brand">
-          <svg className="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
-            <rect x="2" y="2" width="24" height="24" fill="none" stroke="#171717" strokeWidth="1.6" />
-            <path d="M8 20V8H20" fill="none" stroke="#171717" strokeWidth="1.6" />
-          </svg>
-          <span className="brand-name">가구배치</span>
+          <ArchMark className="brand-mark" />
+          <span className="brand-name">archlayout</span>
         </div>
         {mode && (
           <nav className="site-links" aria-label="작업 모드">
