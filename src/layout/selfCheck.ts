@@ -3,9 +3,11 @@ import { nextWindowSize } from './pictureWindow.ts'
 import { buildLayouts, sceneForChoice } from './roomLayouts.ts'
 import { generateAll, solve, validate } from './generate.ts'
 import { measureRoom } from './dimensions.ts'
+import { DwgReader } from '@node-projects/acad-ts'
+import { exportSceneData, invertScreenY, serializeForCad, toCadCoordinates, toCadCoordinatesFromScreen, toCadScale, writeDwg, writeDxf } from './cad/index.ts'
 import { lightsFromOpenings, minutesOfDay, parseSunClock, sunAtMinutes, sunBands, sunPosition, windowFacesSun } from './sunlight.ts'
 import { setEdgeLength } from './shapeEdit.ts'
-import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, doorSwingPoints, generateUnitPlans, livingCorridorPair, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openLivingCorridorWalls, openSharedWall, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, sharedSpan, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
+import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, DEFAULT_PROGRAM, doorSwingPoints, generateUnitPlans, livingCorridorPair, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openLivingCorridorWalls, openSharedWall, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, sharedSpan, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
 import { largestEmpty } from './openArea.ts'
 import { boundsOf, rectangleOutline, slideOpening } from './polygon.ts'
 import { createSample } from '../sample.ts'
@@ -365,4 +367,63 @@ assert(parseSunClock('9:07', noonSun).hour === 9 && parseSunClock('9:07', noonSu
 assert(parseSunClock('8', noonSun).hour === 8 && parseSunClock('8', noonSun).minute === 0, '시각 시만 입력')
 const sampleLights = lightsFromOpenings(createSample().room, createSample().openings.filter((item) => item.kind === 'window'))
 assert(sampleLights.length > 0, '가구 배치 창에서 채광을 만듦')
+
+assert(toCadScale(1) === 10, '1cm는 10mm')
+assert(toCadCoordinates({ x: 40, y: 20 }).x === 400 && toCadCoordinates({ x: 40, y: 20 }).y === 200, 'CAD 좌표는 mm이고 Y는 상향')
+assert(invertScreenY(0, { scale: 1, padLeft: 0, padTop: 0, worldDepth: 350 }) === 350, '화면 Y를 세계 Y로 뒤집음')
+assert(toCadCoordinatesFromScreen(0, 0, { scale: 1, padLeft: 0, padTop: 0, worldDepth: 350 }).y === 3500, '화면 Y하향을 CAD Y상향으로 뒤집음')
+const cad = serializeForCad({ kind: 'furniture', scene: sample, placed: open.placed })
+const exported = exportSceneData({ kind: 'furniture', scene: sample, placed: open.placed })
+assert(exported.unit === 'mm' && exported.entities.some((item) => item.type === 'wall' && (item.layer === 'A-WALL-STR' || item.layer === 'A-WALL-STRU' || item.layer === 'A-WALL')), 'exportSceneData 벽')
+assert(exported.entities.some((item) => item.type === 'door' && item.layer === 'A-DOOR' && 'startAngle' in item.geometry), 'exportSceneData 문')
+assert(exported.entities.some((item) => item.type === 'window' && (item.layer === 'A-GLAZ' || item.layer === 'A-WIND')), 'exportSceneData 창문')
+assert(exported.entities.some((item) => item.type === 'furniture' && item.layer === 'A-FURN' && 'name' in item.geometry), 'exportSceneData 가구')
+assert(exported.entities.some((item) => item.type === 'text'), 'exportSceneData 문자')
+assert(exported.entities.some((item) => item.type === 'dimension' && 'p1' in item.geometry), 'exportSceneData 치수')
+const dxf = writeDxf(cad)
+assert(dxf.includes('EOF') && (dxf.includes('A-WALL-STR') || dxf.includes('A-WALL-STRU')) && dxf.includes('LINE'), 'DXF 구조벽')
+assert(dxf.includes('A-GRID'), 'DXF 중심선')
+assert(dxf.includes('A-DOOR-SWING') && dxf.includes('ARC'), 'DXF 문 개폐')
+assert(dxf.includes('$INSUNITS') && dxf.includes('AC1015'), 'DXF AutoCAD 2000')
+assert(dxf.includes('$EXTMIN') && dxf.includes('AcDbLine') && !dxf.includes('$LWDISPLAY'), 'DXF 화면 범위')
+assert(dxf.includes('malgun.ttf'), '한글 글꼴')
+assert(dxf.includes('CORE-EV') && dxf.includes('CORE-STAIR') && dxf.includes('CORE-WC') && dxf.includes('CORE-SHAFT'), 'DXF 코어 블록')
+assert(cad.unit === 'mm' && cad.origin === 'bottom-left' && cad.yAxis === 'up', 'CAD 원점')
+assert(cad.walls.length > 0 && cad.walls.some((wall) => wall.thickness === 200 && wall.kind === 'structure'), 'RC 벽 200mm')
+assert(cad.hatches.length > 0 && cad.hatches.some((hatch) => hatch.pattern === 'SOLID'), 'RC 솔리드 해치')
+assert(cad.doors.length >= 1 && cad.windows.length >= 1, '문과 창문')
+assert(cad.doors[0]?.layer.name === 'A-DOOR' && cad.doors[0]?.tag.startsWith('D'), '문 태그')
+assert((cad.windows[0]?.layer.name === 'A-WIND' || cad.windows[0]?.layer.name === 'A-GLAZ') && cad.windows[0]?.glass.length >= 2, '창 유리선')
+assert(cad.texts.some((item) => item.content.includes('X1')) && cad.texts.some((item) => item.content.includes('Y1')), '그리드 버블')
+assert(cad.texts.some((item) => item.content.includes('A-101')), '도곽 도면번호')
+assert(cad.fixtures.some((item) => item.layer === 'A-WALL-FIN'), '외벽 마감선')
+assert(cad.fixtures.some((item) => item.layer === 'A-COL'), '기둥')
+assert(cad.layers.some((layer) => layer.name === 'A-GRID' && layer.lineweight === 9), '중심선 선가중치')
+assert(cad.layers.some((layer) => layer.name === 'A-WALL-STR' && layer.lineweight === 40), '구조벽 선가중치')
+assert(cad.dimensions.some((item) => item.tier === 1) && cad.dimensions.some((item) => item.tier === 2) && cad.dimensions.some((item) => item.tier === 3), '3단 치수')
+assert(cad.dimensions.some((item) => item.id.startsWith('n')) && cad.dimensions.some((item) => item.id.startsWith('e')), '사방 치수')
+assert(typeof cad.doors[0]?.startAngle === 'number' && cad.doors[0]?.endAngle !== cad.doors[0]?.startAngle, '문 호 작도 각')
+const unitCad = serializeForCad({ kind: 'unit', plan: generateUnitPlans(DEFAULT_PROGRAM).plans[0]! })
+assert(unitCad.walls.length > 0 && unitCad.texts.some((item) => item.kind === 'space'), '평면 시안 CAD')
+assert(unitCad.walls.some((wall) => wall.kind === 'partition'), '비내력벽')
+assert(unitCad.fixtures.some((item) => item.content === 'PD' || item.content === 'AD' || item.layer === 'A-SHAFT'), 'PD/AD')
+assert(unitCad.fixtures.some((item) => item.layer === 'A-FIXT'), '위생기구')
+assert(unitCad.hatches.some((hatch) => hatch.pattern === 'NET') || unitCad.hatches.some((hatch) => hatch.pattern === 'SOLID'), '해치 패턴')
+assert(unitCad.texts.some((item) => item.kind === 'number'), '실번호')
+const unitDxf = writeDxf(unitCad)
+assert(unitDxf.includes('A-HATCH'), '단위평면 해치')
+assert(unitDxf.includes('$EXTMAX') && unitDxf.includes('*MODEL_SPACE'), '단위평면 모델공간')
+const dwg = writeDwg(unitCad)
+const magic = new TextDecoder('ascii').decode(dwg.subarray(0, 6))
+assert(magic === 'AC1032' && dwg.byteLength > 4000, 'DWG AutoCAD 2018')
+const dwgBytes = new Uint8Array(dwg.byteLength)
+dwgBytes.set(dwg)
+const read = DwgReader.readFromStream(dwgBytes.buffer)
+let entityCount = 0
+for (const _entity of read.modelSpace?.entities ?? []) entityCount += 1
+const vport = [...(read.vPorts ?? [])][0]
+assert(entityCount > 100, 'DWG 모형공간 객체')
+assert(read.header?.showModelSpace === true, 'DWG는 모형 공간에서 열림')
+assert(!!vport && vport.viewHeight > 1000, 'DWG 화면이 평면 전체를 봄')
+assert([...read.textStyles ?? []].some((style) => /malgun/i.test(style.filename ?? '')), 'DWG 한글 글꼴')
 console.log('selfCheck ok')

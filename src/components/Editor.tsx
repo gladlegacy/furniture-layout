@@ -38,6 +38,7 @@ type EditorProps = {
   onLoadInventory: (entry: StoredEntry) => void
   onRenameInventory: (id: string, name: string) => void
   onDeleteInventory: (id: string) => void
+  onExportCad?: () => void
 }
 
 export function Editor({
@@ -56,6 +57,7 @@ export function Editor({
   onLoadInventory,
   onRenameInventory,
   onDeleteInventory,
+  onExportCad,
 }: EditorProps) {
   const dims = measureRoom(scene.room.outline)
 
@@ -238,6 +240,7 @@ export function Editor({
         onLoad={onLoadInventory}
         onRename={onRenameInventory}
         onDelete={onDeleteInventory}
+        onExportCad={onExportCad}
       />
       <div className="side-foot">
         {problem && <p className="problem">{problem}</p>}
@@ -245,6 +248,9 @@ export function Editor({
         <div className="generate-row">
           <button type="button" className="primary" onClick={onGenerate}>배치안 만들기</button>
           <button type="button" onClick={onReset}>예시로 되돌리기</button>
+          {onExportCad && (
+            <button type="button" onClick={onExportCad}>DWG</button>
+          )}
         </div>
       </div>
     </aside>

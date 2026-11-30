@@ -12,6 +12,7 @@ import { largestEmpty } from './layout/openArea.ts'
 import { toggleSceneWindow } from './layout/pictureWindow.ts'
 import { buildLayouts, choiceNote, type RoomFocus, type RoomFurnishing, type ShownLayout } from './layout/roomLayouts.ts'
 import { deleteOutlineVertex, insertOutlinePoint, moveOutlineVertex, resizeRoom, setEdgeLength } from './layout/shapeEdit.ts'
+import { downloadDwg } from './layout/cad/download.ts'
 import { copyScene, createSample } from './sample.ts'
 import { DEFAULT_SUN, type SunTime } from './layout/sunlight.ts'
 import type { Scene } from './types.ts'
@@ -253,6 +254,12 @@ export default function App() {
             }}
             onRenameInventory={(id, name) => persist(renameInventory(entries, id, name))}
             onDeleteInventory={(id) => persist(entries.filter((entry) => entry.id !== id))}
+            onExportCad={() => {
+              void downloadDwg(
+                { kind: 'furniture', scene, placed: activeLayout?.result.placed ?? [] },
+                'furniture.dwg',
+              )
+            }}
           />
           <main className="stage">
             <div className="views">

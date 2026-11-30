@@ -11,6 +11,7 @@ export function InventoryPanel({
   onLoad,
   onDelete,
   onRename,
+  onExportCad,
 }: {
   entries: InventoryEntry[]
   layouts?: { id: string; label: string; detail: string; note: string; selected: boolean }[]
@@ -20,6 +21,7 @@ export function InventoryPanel({
   onLoad: (entry: InventoryEntry) => void
   onDelete: (id: string) => void
   onRename: (id: string, name: string) => void
+  onExportCad?: () => void
 }) {
   const [name, setName] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
@@ -74,6 +76,11 @@ export function InventoryPanel({
         >
           저장
         </button>
+        {onExportCad && (
+          <button type="button" onClick={onExportCad}>
+            DWG
+          </button>
+        )}
       </div>
       {entries.length === 0 && <p className="hint">저장하면 목록에 남습니다.</p>}
       {entries.map((entry) => (

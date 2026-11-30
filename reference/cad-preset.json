@@ -1,0 +1,26 @@
+{
+  "source": "Korean unit-plan practice (AIA-style layers). reference/unit.dxf was a schematic export; this preset matches 실시설계 단위평면도 conventions: RC hatch ANSI31, CENTER grid, HIDDEN door swings, 3-tier dims.",
+  "unit": "mm",
+  "linetypes": {
+    "CONTINUOUS": { "aciUse": "object lines", "pattern": [] },
+    "CENTER": { "aciUse": "wall/grid centerlines", "pattern": [800, -100, 100, -100] },
+    "HIDDEN": { "aciUse": "door swing", "pattern": [250, -125] }
+  },
+  "layers": [
+    { "name": "A-CLINE", "color": 1, "linetype": "CENTER", "lineweight": 0.13, "label": "중심선" },
+    { "name": "A-WALL-STRU", "color": 7, "linetype": "CONTINUOUS", "lineweight": 0.50, "label": "RC 내력벽" },
+    { "name": "A-WALL-PART", "color": 8, "linetype": "CONTINUOUS", "lineweight": 0.25, "label": "비내력벽" },
+    { "name": "A-WALL-FIN", "color": 8, "linetype": "CONTINUOUS", "lineweight": 0.18, "label": "마감선" },
+    { "name": "A-DOOR", "color": 2, "linetype": "CONTINUOUS", "lineweight": 0.25, "label": "문" },
+    { "name": "A-DOOR-SWING", "color": 2, "linetype": "HIDDEN", "lineweight": 0.13, "label": "문 개폐호" },
+    { "name": "A-GLAZ", "color": 4, "linetype": "CONTINUOUS", "lineweight": 0.18, "label": "창호" },
+    { "name": "A-FIXT", "color": 6, "linetype": "CONTINUOUS", "lineweight": 0.18, "label": "위생기구" },
+    { "name": "A-FURN", "color": 3, "linetype": "CONTINUOUS", "lineweight": 0.18, "label": "가구" },
+    { "name": "A-HATCH", "color": 8, "linetype": "CONTINUOUS", "lineweight": 0.13, "label": "해치 ANSI31" },
+    { "name": "A-SHAFT", "color": 5, "linetype": "CONTINUOUS", "lineweight": 0.25, "label": "PD/AD" },
+    { "name": "A-ANNO-DIMS", "color": 1, "linetype": "CONTINUOUS", "lineweight": 0.13, "label": "치수" },
+    { "name": "A-ANNO-TEXT", "color": 7, "linetype": "CONTINUOUS", "lineweight": 0.18, "label": "실명/레벨/면적" }
+  ],
+  "thickness": { "structure": 200, "partition": 100 },
+  "dimensions": { "tier1": 800, "tier2": 1600, "tier3": 2400 }
+}

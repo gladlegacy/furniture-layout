@@ -32,6 +32,7 @@ import { nextWindowSize } from '../layout/pictureWindow.ts'
 import type { RoomFocus, RoomFurnishing } from '../layout/roomLayouts.ts'
 import type { Placed, Scene, Wall } from '../types.ts'
 import { uid } from '../types.ts'
+import { downloadDwg } from '../layout/cad/download.ts'
 import { InventoryPanel } from './InventoryPanel.tsx'
 import { useHistory } from './useHistory.ts'
 import { UnitPlan2D } from './UnitPlan2D.tsx'
@@ -366,6 +367,13 @@ export function UnitWorkspace({
           }}
           onRename={(id, name) => onEntries(renameInventory(entries, id, name))}
           onDelete={(id) => onEntries(entries.filter((entry) => entry.id !== id))}
+          onExportCad={() => {
+            if (!active) return
+            void downloadDwg(
+              { kind: 'unit', name: active.label, plan: active, furnitureByRoom: placedByRoom },
+              'unit.dwg',
+            )
+          }}
         />
         {(result.message || notice) && <p className="problem">{result.message || notice}</p>}
         {active && (
