@@ -32,11 +32,15 @@ import { nextWindowSize } from '../layout/pictureWindow.ts'
 import type { RoomFocus, RoomFurnishing } from '../layout/roomLayouts.ts'
 import type { Placed, Scene, Wall } from '../types.ts'
 import { uid } from '../types.ts'
-import { cadFileName, downloadDwg } from '../layout/cad/download.ts'
+import { cadFileName, downloadDwg, exportSectionDxf } from '../layout/cad/download.ts'
+import { buildSectionDocument } from '../layout/cad/sectionDrawing.ts'
+import { planSectionCuts } from '../layout/cad/extractSection.ts'
+import { DEFAULT_SECTION_SPEC, sectionAxisLabel, sectionLabel, type SectionCut, type SectionSpec } from '../layout/cad/sectionTypes.ts'
 import { InventoryPanel } from './InventoryPanel.tsx'
 import { useHistory } from './useHistory.ts'
 import { UnitPlan2D } from './UnitPlan2D.tsx'
 import { UnitScene3D } from './UnitScene3D.tsx'
+import { SectionView2D } from './SectionView2D.tsx'
 
 function wallSpan(room: UnitRoom, wall: Wall): number {
   return wall === 'north' || wall === 'south' ? room.w : room.d
@@ -81,6 +85,11 @@ export function UnitWorkspace({
   const [walkRoomId, setWalkRoomId] = useState<string | null>(null)
   const [sunWay, setSunWay] = useState<SunTime>(DEFAULT_SUN)
   const [planName, setPlanName] = useState('')
+  const [view, setView] = useState<'plan' | 'section'>('plan')
+  const [cuts, setCuts] = useState<SectionCut[]>([])
+  const [activeCutId, setActiveCutId] = useState<string | null>(null)
+  const [cutTool, setCutTool] = useState(false)
+  const [sectionSpec, setSectionSpec] = useState<SectionSpec>(DEFAULT_SECTION_SPEC)
   const walkingRef = useRef(false)
   const lockedOnce = useRef(false)
   const fullscreenOnce = useRef(false)
@@ -268,6 +277,24 @@ export function UnitWorkspace({
     return map
   }, [active, furnishings])
 
+  const cadSource = useMemo(() => {
+    if (!active) return null
+    return { kind: 'unit' as const, name: planName || active.label, plan: active, furnitureByRoom: placedByRoom }
+  }, [active, planName, placedByRoom])
+
+  useEffect(() => {
+    if (!active) return
+    const pair = planSectionCuts(active)
+    setCuts(pair)
+    setActiveCutId(pair[0]!.id)
+  }, [active?.id])
+
+  const activeCut = cuts.find((cut) => cut.id === activeCutId) ?? cuts[0] ?? null
+  const sectionDoc = useMemo(() => {
+    if (!cadSource || !activeCut) return null
+    return buildSectionDocument(cadSource, activeCut, sectionSpec, `${planName || active?.label || '평면'} ${sectionLabel(activeCut)} 단면도`)
+  }, [active?.label, activeCut, cadSource, planName, sectionSpec])
+
   const openSelected = () => {
     if (!selected || selected.kind === 'corridor') return
     onOpenRoom(sceneFromUnitRoom(selected), selected.kind, roomKey(selected.id))
@@ -340,6 +367,20 @@ export function UnitWorkspace({
             <button type="button" onClick={() => onOpenRoom(sceneFromEnvelope(program.width, program.depth, program.entrance), 'general', null)}>
               집 크기로 가구 배치
             </button>
+            <button
+              type="button"
+              disabled={!active}
+              onClick={() => {
+                if (!active) return
+                const pair = planSectionCuts(active)
+                setCuts(pair)
+                setActiveCutId(pair[0]!.id)
+                setCutTool(false)
+                setView('section')
+              }}
+            >
+              이 배치 단면도
+            </button>
           </div>
         </div>
         <InventoryPanel
@@ -387,6 +428,62 @@ export function UnitWorkspace({
         />
         {(result.message || notice) && <p className="problem">{result.message || notice}</p>}
         {active && (
+          <div className="view-switch" role="tablist" aria-label="도면 보기">
+            <button type="button" role="tab" aria-selected={view === 'plan'} className={view === 'plan' ? 'on' : undefined} onClick={() => setView('plan')}>
+              평면도 뷰
+            </button>
+            {cuts.map((cut) => (
+              <button
+                key={cut.id}
+                type="button"
+                role="tab"
+                aria-selected={view === 'section' && activeCutId === cut.id}
+                className={view === 'section' && activeCutId === cut.id ? 'on' : undefined}
+                onClick={() => {
+                  setActiveCutId(cut.id)
+                  setView('section')
+                }}
+              >
+                {sectionAxisLabel(cut)} 단면도 {sectionLabel(cut)}
+              </button>
+            ))}
+            {cuts.length === 0 && (
+              <button type="button" role="tab" aria-selected={view === 'section'} className={view === 'section' ? 'on' : undefined} onClick={() => setView('section')}>
+                단면도 뷰
+              </button>
+            )}
+          </div>
+        )}
+        {active && view === 'section' && cadSource && activeCut && sectionDoc && (
+          <div className="views section-only">
+            <SectionView2D
+              document={sectionDoc}
+              cut={activeCut}
+              spec={sectionSpec}
+              plan={active}
+              cuts={cuts}
+              onSelectCut={setActiveCutId}
+              onMoveCut={(at) => {
+                const box = planBounds(active.rooms)
+                setCuts((current) => current.map((cut) => {
+                  if (cut.id !== activeCut.id) return cut
+                  const max = cut.axis === 'h' ? box.depth : box.width
+                  return { ...cut, at: Math.max(0, Math.min(max, Math.round(at))) }
+                }))
+              }}
+              onSpec={setSectionSpec}
+              onExport={() => {
+                void exportSectionDxf(
+                  cadSource,
+                  activeCut,
+                  sectionSpec,
+                  cadFileName(`${planName || active.label} ${sectionLabel(activeCut)} 단면도`, 'section'),
+                )
+              }}
+            />
+          </div>
+        )}
+        {active && view === 'plan' && (
           <div className="views">
             <UnitScene3D
               plan={active}
@@ -536,6 +633,39 @@ export function UnitWorkspace({
                 if (!changed) return
                 writePlan({ ...active, rooms: changed.rooms, passages: changed.passages })
               }}
+              cuts={cuts}
+              activeCutId={activeCutId}
+              cutTool={cutTool}
+              onToggleCutTool={() => setCutTool((value) => !value)}
+              onMakeSection={() => {
+                const pair = planSectionCuts(active)
+                setCuts(pair)
+                setActiveCutId(pair[0]!.id)
+                setCutTool(false)
+                setView('section')
+              }}
+              onSelectCut={setActiveCutId}
+              onToggleLook={(id) => setCuts((current) => current.map((cut) => (cut.id === id ? { ...cut, look: cut.look >= 0 ? -1 : 1 } : cut)))}
+              onMoveCut={(id, at) => {
+                const box = planBounds(active.rooms)
+                setCuts((current) => current.map((cut) => {
+                  if (cut.id !== id) return cut
+                  const max = cut.axis === 'h' ? box.depth : box.width
+                  return { ...cut, at: Math.max(0, Math.min(max, Math.round(at))) }
+                }))
+              }}
+              onPlaceCut={(next) => {
+                const mark = next.axis === 'h' ? 'A' : 'B'
+                const id = `cut-${mark}`
+                const box = planBounds(active.rooms)
+                const max = next.axis === 'h' ? box.depth : box.width
+                const placed: SectionCut = { ...next, id, mark, at: Math.max(0, Math.min(max, Math.round(next.at))) }
+                setCuts((current) => {
+                  const rest = current.filter((cut) => cut.mark !== mark)
+                  return rest.length ? [...rest, placed] : planSectionCuts(active).map((cut) => (cut.mark === mark ? placed : cut))
+                })
+                setActiveCutId(id)
+              }}
               onOpening={(roomId, kind, opening, slot = 0) => {
                 if (kind === 'window') {
                   patchRoom(roomId, (room) => patchWindow(room, opening))
@@ -558,7 +688,7 @@ export function UnitWorkspace({
             />
           </div>
         )}
-        <p className="hint">칸을 끌어 옮기고, 우클릭으로 문·창문·공간을 고칩니다. 치수를 클릭하면 길이를 입력합니다.</p>
+        <p className="hint">칸을 끌어 옮기고, 우클릭으로 문·창문·공간을 고칩니다. 치수를 클릭하면 길이를 입력합니다. 가로 A-A'와 세로 B-B' 단면도를 고를 수 있습니다. 절단선을 드래그하거나 작은 평면을 클릭하면 잘리는 위치가 바뀝니다.</p>
       </main>
     </div>
   )

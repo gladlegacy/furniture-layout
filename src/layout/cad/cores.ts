@@ -13,6 +13,10 @@ export function coreDetails(rooms: { name: string; kind: string; x: number; y: n
       hatches.push(...built.hatches)
       return
     }
+    if (title.includes('발코니') || title.includes('balcony')) {
+      hatches.push(tileHatch(room, `tile-balc-${index}`))
+      return
+    }
     if (title.includes('계단') || title.includes('ST')) {
       strokes.push(...stairBlock(room, 'UP'))
       return

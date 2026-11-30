@@ -4,7 +4,7 @@ import { buildLayouts, sceneForChoice } from './roomLayouts.ts'
 import { generateAll, solve, validate } from './generate.ts'
 import { measureRoom } from './dimensions.ts'
 import { DwgReader } from '@node-projects/acad-ts'
-import { cadFileName, exportSceneData, invertScreenY, serializeForCad, toCadCoordinates, toCadCoordinatesFromScreen, toCadScale, writeDwg, writeDxf } from './cad/index.ts'
+import { buildSectionDocument, cadFileName, defaultSectionCut, dimSumMm, extractSectionSlice, exportSceneData, invertScreenY, planSectionCuts, serializeForCad, toCadCoordinates, toCadCoordinatesFromScreen, toCadScale, writeDwg, writeDxf } from './cad/index.ts'
 import { lightsFromOpenings, minutesOfDay, parseSunClock, sunAtMinutes, sunBands, sunPosition, windowFacesSun } from './sunlight.ts'
 import { setEdgeLength } from './shapeEdit.ts'
 import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, DEFAULT_PROGRAM, doorSwingPoints, generateUnitPlans, livingCorridorPair, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openLivingCorridorWalls, openSharedWall, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, sharedSpan, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
@@ -386,9 +386,10 @@ assert(exported.entities.some((item) => item.type === 'dimension' && 'p1' in ite
 const dxf = writeDxf(cad)
 assert(dxf.includes('EOF') && (dxf.includes('A-WALL-STR') || dxf.includes('A-WALL-STRU')) && dxf.includes('LINE'), 'DXF 구조벽')
 assert(dxf.includes('A-GRID'), 'DXF 중심선')
-assert(dxf.includes('A-DOOR-SWING') && dxf.includes('ARC'), 'DXF 문 개폐')
+assert(dxf.includes('A-DOOR-SWING') && dxf.includes('AcDbLine'), 'DXF 문 개폐')
 assert(dxf.includes('$INSUNITS') && dxf.includes('AC1015'), 'DXF AutoCAD 2000')
 assert(dxf.includes('$EXTMIN') && dxf.includes('AcDbLine') && !dxf.includes('$LWDISPLAY'), 'DXF 화면 범위')
+assert(dxf.includes('*Active') && dxf.includes('$VIEWSIZE'), 'DXF 활성 뷰포트')
 assert(dxf.includes('malgun.ttf'), '한글 글꼴')
 assert(dxf.includes('CORE-EV') && dxf.includes('CORE-STAIR') && dxf.includes('CORE-WC') && dxf.includes('CORE-SHAFT'), 'DXF 코어 블록')
 assert(cad.unit === 'mm' && cad.origin === 'bottom-left' && cad.yAxis === 'up', 'CAD 원점')
@@ -403,8 +404,14 @@ assert(cad.fixtures.some((item) => item.layer === 'A-WALL-FIN'), '외벽 마감�
 assert(cad.fixtures.some((item) => item.layer === 'A-COL'), '기둥')
 assert(cad.layers.some((layer) => layer.name === 'A-GRID' && layer.lineweight === 9), '중심선 선가중치')
 assert(cad.layers.some((layer) => layer.name === 'A-WALL-STR' && layer.lineweight === 40), '구조벽 선가중치')
+assert(cad.layers.some((layer) => layer.name === 'A-WALL-FIN' && layer.lineweight === 18), '마감선 선가중치')
+assert(cad.layers.some((layer) => layer.name === 'A-DOOR' && layer.lineweight === 13), '창호 선가중치')
+assert(cad.layers.some((layer) => layer.name === 'A-HATCH' && layer.lineweight === 5), '해치 선가중치')
 assert(cad.dimensions.some((item) => item.tier === 1) && cad.dimensions.some((item) => item.tier === 2) && cad.dimensions.some((item) => item.tier === 3), '3단 치수')
 assert(cad.dimensions.some((item) => item.id.startsWith('n')) && cad.dimensions.some((item) => item.id.startsWith('e')), '사방 치수')
+assert(dimSumMm(cad.dimensions, 's', 1) === dimSumMm(cad.dimensions, 's', 3), '남측 1단 합 = 총길이')
+assert(dimSumMm(cad.dimensions, 's', 2) === dimSumMm(cad.dimensions, 's', 3), '남측 2단 합 = 총길이')
+assert(dimSumMm(cad.dimensions, 'w', 1) === dimSumMm(cad.dimensions, 'w', 3), '서측 1단 합 = 총길이')
 assert(typeof cad.doors[0]?.startAngle === 'number' && cad.doors[0]?.endAngle !== cad.doors[0]?.startAngle, '문 호 작도 각')
 const unitCad = serializeForCad({ kind: 'unit', plan: generateUnitPlans(DEFAULT_PROGRAM).plans[0]! })
 assert(unitCad.walls.length > 0 && unitCad.texts.some((item) => item.kind === 'space'), '평면 시안 CAD')
@@ -412,7 +419,9 @@ assert(unitCad.walls.some((wall) => wall.kind === 'partition'), '비내력벽')
 assert(unitCad.fixtures.some((item) => item.content === 'PD' || item.content === 'AD' || item.layer === 'A-SHAFT'), 'PD/AD')
 assert(unitCad.fixtures.some((item) => item.layer === 'A-FIXT'), '위생기구')
 assert(unitCad.hatches.some((hatch) => hatch.pattern === 'NET') || unitCad.hatches.some((hatch) => hatch.pattern === 'SOLID'), '해치 패턴')
-assert(unitCad.texts.some((item) => item.kind === 'number'), '실번호')
+assert(!unitCad.texts.some((item) => item.kind === 'number' || /^[0-9]{3}$/.test(item.content)), '실번호 없음')
+assert(unitCad.texts.some((item) => item.content.includes('FL -30')) || unitCad.texts.some((item) => item.content.includes('FL -50')), '단차 레벨')
+assert(unitCad.fixtures.some((item) => item.layer === 'A-WALL-FIN'), '단위평면 마감선')
 const unitDxf = writeDxf(unitCad)
 assert(unitDxf.includes('A-HATCH'), '단위평면 해치')
 assert(unitDxf.includes('$EXTMAX') && unitDxf.includes('*MODEL_SPACE'), '단위평면 모델공간')
@@ -429,4 +438,46 @@ assert(entityCount > 100, 'DWG 모형공간 객체')
 assert(read.header?.showModelSpace === true, 'DWG는 모형 공간에서 열림')
 assert(!!vport && vport.viewHeight > 1000, 'DWG 화면이 평면 전체를 봄')
 assert([...read.textStyles ?? []].some((style) => /malgun/i.test(style.filename ?? '')), 'DWG 한글 글꼴')
+const unitPlan = generateUnitPlans(DEFAULT_PROGRAM).plans[0]!
+const sectionSource = { kind: 'unit' as const, plan: unitPlan }
+const sectionCuts = planSectionCuts(unitPlan)
+const sectionCut = sectionCuts.find((cut) => cut.axis === 'h') ?? defaultSectionCut(sectionSource, 'A')
+const verticalCut = sectionCuts.find((cut) => cut.axis === 'v')
+assert(sectionCut.axis === 'h' && !!verticalCut && verticalCut.axis === 'v', '가로·세로 절단선')
+const mainLiving = unitPlan.rooms.find((room) => room.kind === 'living')
+if (mainLiving) {
+  assert(Math.abs(sectionCut.at - (mainLiving.y + mainLiving.d / 2)) < 1, '가로 절단')
+  assert(Math.abs(verticalCut!.at - (mainLiving.x + mainLiving.w / 2)) < 1, '세로 절단')
+}
+const slice = extractSectionSlice(sectionSource, sectionCut)
+assert(slice.hits.some((hit) => hit.kind === 'wall'), '단면 벽체 교차')
+assert(slice.hits.some((hit) => hit.kind === 'space'), '단면 실 교차')
+const sectionCad = buildSectionDocument(sectionSource, sectionCut)
+const roomNames = unitPlan.rooms.map((room) => room.name)
+assert(sectionCad.texts.some((item) => roomNames.includes(item.content)), '단면 실 이름')
+assert(!!verticalCut, '세로 절단선')
+assert(extractSectionSlice(sectionSource, verticalCut!).hits.some((hit) => hit.kind === 'space'), '세로 단면 실 교차')
+assert(buildSectionDocument(sectionSource, verticalCut!).texts.some((item) => item.content.includes('B-B')), '세로 단면도 제목')
+assert(sectionCad.layers.some((layer) => layer.name === 'A-SECT-STR' && layer.lineweight === 45), '단면 절단 선가중치')
+assert(sectionCad.layers.some((layer) => layer.name === 'A-SECT-ELEV' && layer.lineweight === 13), '단면 투영 선가중치')
+assert(sectionCad.hatches.some((hatch) => hatch.pattern === 'ANSI31'), '콘크리트 해치')
+assert(sectionCad.hatches.some((hatch) => hatch.pattern === 'BATTING'), '단열 해치')
+assert(sectionCad.texts.some((item) => item.content.includes('1FL')), '레벨 마크')
+assert(!sectionCad.texts.some((item) => item.content.includes('2FL')), '단층 단면도는 2층이 없음')
+assert(sectionCad.texts.some((item) => item.content.includes('RFL')), '지붕 레벨')
+assert(sectionCad.texts.some((item) => item.content.includes('A-A')), '단면도 제목')
+assert(sectionCad.dimensions.some((item) => item.tier === 1) && sectionCad.dimensions.some((item) => item.tier === 3), '단면 3단 치수')
+const sectionDxf = writeDxf(sectionCad)
+assert(sectionDxf.includes('A-SECT-STR') && sectionDxf.includes('A-SECT-ELEV') && sectionDxf.includes('EOF'), '단면 DXF')
+assert(sectionDxf.includes('*Active') && sectionDxf.includes('$VIEWSIZE') && sectionDxf.includes('$TILEMODE'), '단면 DXF 모형 뷰포트')
+const sectionDwg = writeDwg(sectionCad)
+const sectionBytes = new Uint8Array(sectionDwg.byteLength)
+sectionBytes.set(sectionDwg)
+const sectionRead = DwgReader.readFromStream(sectionBytes.buffer)
+let sectionEntities = 0
+for (const _entity of sectionRead.modelSpace?.entities ?? []) sectionEntities += 1
+const sectionVport = [...(sectionRead.vPorts ?? [])][0]
+assert(sectionEntities > 40, '단면 DWG 모형공간 객체')
+assert(sectionRead.header?.showModelSpace === true, '단면 DWG는 모형 공간에서 열림')
+assert(!!sectionVport && sectionVport.viewHeight > 1000, '단면 DWG 화면이 단면 전체를 봄')
 console.log('selfCheck ok')

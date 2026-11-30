@@ -6,6 +6,7 @@ import { CAD_PRESET, cadLayerOf, formatArchCm, presetLayers } from './preset.ts'
 import { buildGridAnnotation, columnMarks } from './grid.ts'
 import { coreDetails, shaftBox } from './cores.ts'
 import { buildTitleBlock } from './titleBlock.ts'
+import { finishFaces, unionEdges, type WallBox } from './walls.ts'
 import type { CadDocument, CadDoor, CadFurniture, CadHatch, CadSource, CadStroke, CadText, CadWall, CadWindow } from './types.ts'
 
 type Aabb = { x: number; y: number; w: number; d: number; kind: 'structure' | 'partition' }
@@ -107,11 +108,11 @@ function buildUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>, ti
       const world = { ...item, x: room.x + item.x, y: room.y + item.y }
       furniture.push(furnitureOf(world, `${room.id}-${item.id || index}`))
     })
-    labels.push({ name: room.name, kind: room.kind, x: room.x, y: room.y, w: room.w, d: room.d, wet: room.kind === 'bathroom' || room.kind === 'utility' || room.kind === 'corridor' })
+    labels.push({ name: room.name, kind: room.kind, x: room.x, y: room.y, w: room.w, d: room.d, wet: room.kind === 'bathroom' || room.kind === 'utility' || room.name.includes('발코니') })
     fixtures.push(...autoFixtures(room, local))
   })
 
-  return finish(segs, openings, furniture, roomLabels(labels, 601), fixtures, bounds, labels, title?.trim() || '평면 시안')
+  return finish(segs, openings, furniture, roomLabels(labels), fixtures, bounds, labels, title?.trim() || '평면 시안')
 }
 
 type OpeningGeom = {
@@ -124,6 +125,7 @@ type OpeningGeom = {
   hinge: Point
   closed: Point
   open: Point
+  warnings?: CadText[]
 }
 
 function finish(
@@ -136,17 +138,28 @@ function finish(
   rooms: { name: string; kind?: string; x: number; y: number; w: number; d: number; wet: boolean }[],
   title: string,
 ): CadDocument {
+  const placedDoors = clearOpenings(openings, segs, furniture, fixtures)
   const wallsMm = segs.map((seg) => thicken(seg, seg.kind === 'structure' ? CAD_PRESET.structureThickness : CAD_PRESET.partitionThickness, seg.kind))
-  const cuts = openings.map(openingCut)
+  const cuts = placedDoors.map(openingCut)
   const cutWalls = wallsMm.flatMap((wall) => cutAabb(wall, cuts))
-  const outlines = cleanedEdges(cutWalls)
+  const columns = columnMarks(bounds)
+  const bodies: WallBox[] = [
+    ...cutWalls,
+    ...columns.hatches.map((col) => ({ x: col.x, y: col.y, w: col.w, d: col.d, kind: 'structure' as const })),
+  ]
+  const outlines = unionEdges(bodies)
   const walls: CadWall[] = outlines.map((edge, index) => wallFromEdge(edge, index))
   const hatches: CadHatch[] = cutWalls.filter((wall) => wall.kind === 'structure').map((wall, index) => hatchOf(wall, index, 'SOLID'))
-  const finishLines: CadStroke[] = cutWalls.filter((wall) => wall.kind === 'structure').flatMap(finishOf)
+  const finishLines: CadStroke[] = finishFaces(outlines, bodies).map((edge) => ({
+    layer: 'A-WALL-FIN' as const,
+    kind: 'line' as const,
+    a: edge.a,
+    b: edge.b,
+  }))
   const doors: CadDoor[] = []
   const windows: CadWindow[] = []
-  const tags: CadText[] = []
-  openings.forEach((opening) => {
+  const tags: CadText[] = [...placedDoors.flatMap((opening) => opening.warnings ?? [])]
+  placedDoors.forEach((opening) => {
     if (opening.kind === 'window') {
       const built = windowBlock(opening)
       windows.push(built.window)
@@ -157,15 +170,14 @@ function finish(
     doors.push(built.door)
     tags.push(built.tag)
   })
-  const grid = buildGridAnnotation(segs, openings, bounds)
-  const columns = columnMarks(bounds)
+  const grid = buildGridAnnotation(segs, placedDoors, bounds)
   for (const col of columns.hatches) {
     hatches.push({
       id: `col-${Math.round(col.x)}-${Math.round(col.y)}`,
       layer: cadLayerOf('hatch'),
       pattern: 'SOLID',
       angle: 0,
-      spacing: 25,
+      spacing: CAD_PRESET.hatch.spacing,
       points: [
         { x: col.x, y: col.y },
         { x: col.x + col.w, y: col.y },
@@ -176,6 +188,7 @@ function finish(
   }
   const cores = coreDetails(rooms.map((room) => ({ ...room, kind: room.kind ?? 'living' })))
   hatches.push(...cores.hatches)
+  const site = siteMarks(rooms)
   const sheet = buildTitleBlock({
     minX: toCadScale(bounds.minX) - CAD_PRESET.dim.gridOverrun - 900,
     minY: toCadScale(bounds.minY) - CAD_PRESET.dim.gridOverrun - 900,
@@ -192,7 +205,7 @@ function finish(
     doors,
     windows,
     furniture,
-    fixtures: [...fixtures, ...finishLines, ...grid.strokes, ...columns.strokes, ...cores.strokes, ...sheet.strokes],
+    fixtures: [...fixtures, ...finishLines, ...grid.strokes, ...columns.strokes, ...cores.strokes, ...site, ...sheet.strokes],
     hatches,
     texts: [...texts, ...tags, ...grid.texts, ...sheet.texts],
     dimensions: grid.dimensions,
@@ -250,72 +263,6 @@ function overlap(a: Aabb, b: Aabb, pad: number): boolean {
   return a.x < b.x + b.w - pad && a.x + a.w > b.x + pad && a.y < b.y + b.d - pad && a.y + a.d > b.y + pad
 }
 
-function cleanedEdges(walls: Aabb[]): { a: Point; b: Point; kind: Aabb['kind'] }[] {
-  const raw = walls.flatMap((wall) => [
-    { a: { x: wall.x, y: wall.y }, b: { x: wall.x + wall.w, y: wall.y }, kind: wall.kind },
-    { a: { x: wall.x + wall.w, y: wall.y }, b: { x: wall.x + wall.w, y: wall.y + wall.d }, kind: wall.kind },
-    { a: { x: wall.x + wall.w, y: wall.y + wall.d }, b: { x: wall.x, y: wall.y + wall.d }, kind: wall.kind },
-    { a: { x: wall.x, y: wall.y + wall.d }, b: { x: wall.x, y: wall.y }, kind: wall.kind },
-  ])
-  const split = splitAll(raw)
-  return split.filter((edge) => {
-    const mid = { x: (edge.a.x + edge.b.x) / 2, y: (edge.a.y + edge.b.y) / 2 }
-    return !walls.some((wall) => inside(mid, wall, 4))
-  })
-}
-
-function splitAll(edges: { a: Point; b: Point; kind: Aabb['kind'] }[]): { a: Point; b: Point; kind: Aabb['kind'] }[] {
-  const out: { a: Point; b: Point; kind: Aabb['kind'] }[] = []
-  for (const edge of edges) {
-    const params = [0, 1]
-    for (const other of edges) {
-      const t = hitParam(edge, other)
-      if (t != null) params.push(t)
-    }
-    params.sort((a, b) => a - b)
-    for (let i = 0; i < params.length - 1; i++) {
-      const t0 = params[i]!
-      const t1 = params[i + 1]!
-      if (t1 - t0 < 0.002) continue
-      out.push({
-        a: lerp(edge.a, edge.b, t0),
-        b: lerp(edge.a, edge.b, t1),
-        kind: edge.kind,
-      })
-    }
-  }
-  return out
-}
-
-function hitParam(edge: { a: Point; b: Point }, other: { a: Point; b: Point }): number | null {
-  const ax = edge.b.x - edge.a.x
-  const ay = edge.b.y - edge.a.y
-  const bx = other.b.x - other.a.x
-  const by = other.b.y - other.a.y
-  const den = ax * by - ay * bx
-  if (Math.abs(den) < 1e-6) {
-    if (!colinear(edge, other)) return null
-    return null
-  }
-  const t = ((other.a.x - edge.a.x) * by - (other.a.y - edge.a.y) * bx) / den
-  const u = ((other.a.x - edge.a.x) * ay - (other.a.y - edge.a.y) * ax) / den
-  if (t > 0.002 && t < 0.998 && u > -0.002 && u < 1.002) return t
-  return null
-}
-
-function colinear(a: { a: Point; b: Point }, b: { a: Point; b: Point }): boolean {
-  const cross = (a.b.x - a.a.x) * (b.a.y - a.a.y) - (a.b.y - a.a.y) * (b.a.x - a.a.x)
-  return Math.abs(cross) < 1
-}
-
-function lerp(a: Point, b: Point, t: number): Point {
-  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
-}
-
-function inside(point: Point, wall: Aabb, pad: number): boolean {
-  return point.x > wall.x + pad && point.x < wall.x + wall.w - pad && point.y > wall.y + pad && point.y < wall.y + wall.d - pad
-}
-
 function wallFromEdge(edge: { a: Point; b: Point; kind: Aabb['kind'] }, index: number): CadWall {
   const layer = cadLayerOf(edge.kind === 'structure' ? 'structure' : 'partition')
   return {
@@ -337,7 +284,7 @@ function hatchOf(wall: Aabb, index: number, pattern: CadHatch['pattern'] = 'SOLI
     layer: cadLayerOf('hatch'),
     pattern,
     angle: CAD_PRESET.hatch.angle,
-    spacing: pattern === 'SOLID' ? 25 : CAD_PRESET.hatch.spacing,
+    spacing: pattern === 'SOLID' ? CAD_PRESET.hatch.spacing : CAD_PRESET.tile,
     points: [
       { x: wall.x, y: wall.y },
       { x: wall.x + wall.w, y: wall.y },
@@ -345,18 +292,6 @@ function hatchOf(wall: Aabb, index: number, pattern: CadHatch['pattern'] = 'SOLI
       { x: wall.x, y: wall.y + wall.d },
     ],
   }
-}
-
-function finishOf(wall: Aabb): CadStroke[] {
-  const o = CAD_PRESET.finishOffset
-  if (wall.w < o * 4 || wall.d < o * 4) return []
-  const pts = [
-    { x: wall.x + o, y: wall.y + o },
-    { x: wall.x + wall.w - o, y: wall.y + o },
-    { x: wall.x + wall.w - o, y: wall.y + wall.d - o },
-    { x: wall.x + o, y: wall.y + wall.d - o },
-  ]
-  return [{ layer: 'A-WALL-FIN', kind: 'polyline', points: pts, closed: true }]
 }
 
 function doorBlock(opening: OpeningGeom): { door: CadDoor; tag: CadText } {
@@ -466,17 +401,15 @@ function furnitureOf(item: Placed, id: string): CadFurniture {
   }
 }
 
-function roomLabels(rooms: { name: string; kind?: string; x: number; y: number; w: number; d: number; wet: boolean }[], start = 101): CadText[] {
+function roomLabels(rooms: { name: string; kind?: string; x: number; y: number; w: number; d: number; wet: boolean }[]): CadText[] {
   return rooms.flatMap((room, index) => {
     const cx = toCadScale(room.x + room.w / 2)
     const cy = toCadScale(room.y + room.d / 2)
-    const number = String(start + index)
     const size = `(${formatArchCm(room.w)}×${formatArchCm(room.d)})`
-    const level = room.kind === 'corridor' || room.name.includes('복도') ? 'FL ±0' : room.wet ? 'FL -50' : size
+    const level = floorLevel(room) ?? size
     return [
-      textOf(`room-${index}-no`, { x: cx, y: cy + 320 }, number, 'number', CAD_PRESET.text.sub),
-      textOf(`room-${index}-name`, { x: cx, y: cy }, room.name, 'space', CAD_PRESET.text.room),
-      textOf(`room-${index}-size`, { x: cx, y: cy - 280 }, level, room.wet || room.kind === 'corridor' ? 'level' : 'area', CAD_PRESET.text.sub),
+      textOf(`room-${index}-name`, { x: cx, y: cy + 140 }, room.name, 'space', CAD_PRESET.text.room),
+      textOf(`room-${index}-size`, { x: cx, y: cy - 180 }, level, floorLevel(room) ? 'level' : 'area', CAD_PRESET.text.sub),
     ]
   })
 }
@@ -492,6 +425,169 @@ function textOf(id: string, point: Point, content: string, kind: CadText['kind']
     rotation: 0,
     kind,
   }
+}
+
+function floorLevel(room: { name: string; kind?: string; wet?: boolean }): string | null {
+  const title = `${room.kind ?? ''}${room.name}`
+  if (title.includes('bathroom') || title.includes('화장실')) return 'FL -50'
+  if (title.includes('entrance') || title.includes('현관')) return 'FL -30'
+  if (title.includes('발코니') || title.includes('balcony')) return 'FL -100'
+  if (title.includes('corridor') || title.includes('복도') || title.includes('living') || title.includes('거실')) return 'FL ±0'
+  if (room.wet) return 'FL -50'
+  return null
+}
+
+function clearOpenings(
+  openings: OpeningGeom[],
+  segs: (Seg & { kind: Aabb['kind'] })[],
+  furniture: CadFurniture[],
+  fixtures: CadStroke[],
+): OpeningGeom[] {
+  const jamb = CAD_PRESET.jamb / 10
+  const hits = [
+    ...furniture.map((item) => ({ x: item.x / 10, y: item.y / 10, r: Math.max(item.width, item.depth) / 20 })),
+    ...fixtures.flatMap((stroke) => stroke.kind === 'circle' && stroke.center
+      ? [{ x: stroke.center.x / 10, y: stroke.center.y / 10, r: (stroke.radius ?? 100) / 10 }]
+      : []),
+  ]
+  return openings.map((opening, index) => {
+    let next = nudgeJamb(opening, segs, jamb)
+    const warnings: CadText[] = [...(next.warnings ?? [])]
+    if (next.kind !== 'window' && swingHits(next, hits, openings, index)) {
+      next = flipSwing(next)
+      if (swingHits(next, hits, openings, index)) {
+        const at = toCadCoordinates(midpoint(next.hinge, next.closed))
+        warnings.push(textOf(`${next.tag}-swing`, { x: at.x, y: at.y + 240 }, 'SWING', 'tag', 140))
+      }
+    }
+    return { ...next, warnings }
+  })
+}
+
+function nudgeJamb(opening: OpeningGeom, segs: Seg[], jamb: number): OpeningGeom {
+  if (opening.kind === 'window') return opening
+  const host = segs.find((seg) => onSeg(opening.hinge, seg) && onSeg(opening.closed, seg))
+  if (!host) return opening
+  const start = { x: host.x1, y: host.y1 }
+  const end = { x: host.x2, y: host.y2 }
+  const along = Math.hypot(end.x - start.x, end.y - start.y) || 1
+  const ux = (end.x - start.x) / along
+  const uy = (end.y - start.y) / along
+  let shift = 0
+  const hingeDist = Math.hypot(opening.hinge.x - start.x, opening.hinge.y - start.y)
+  const closedDist = Math.hypot(opening.closed.x - end.x, opening.closed.y - end.y)
+  if (hingeDist < jamb) shift += jamb - hingeDist
+  if (closedDist < jamb) shift -= jamb - closedDist
+  if (Math.abs(shift) < 0.5) {
+    if (hingeDist < jamb - 0.5 || closedDist < jamb - 0.5) {
+      const at = toCadCoordinates(midpoint(opening.hinge, opening.closed))
+      return { ...opening, warnings: [textOf(`${opening.tag}-jamb`, { x: at.x, y: at.y + 240 }, 'JAMB', 'tag', 140)] }
+    }
+    return opening
+  }
+  return shiftOpening(opening, ux * shift, uy * shift)
+}
+
+function shiftOpening(opening: OpeningGeom, dx: number, dy: number): OpeningGeom {
+  return {
+    ...opening,
+    hinge: { x: opening.hinge.x + dx, y: opening.hinge.y + dy },
+    closed: { x: opening.closed.x + dx, y: opening.closed.y + dy },
+    open: { x: opening.open.x + dx, y: opening.open.y + dy },
+  }
+}
+
+function flipSwing(opening: OpeningGeom): OpeningGeom {
+  return {
+    ...opening,
+    swing: opening.swing === 'in' ? 'out' : 'in',
+    open: { x: 2 * opening.hinge.x - opening.open.x, y: 2 * opening.hinge.y - opening.open.y },
+  }
+}
+
+function swingHits(
+  opening: OpeningGeom,
+  hits: { x: number; y: number; r: number }[],
+  others: OpeningGeom[],
+  index: number,
+): boolean {
+  const radius = opening.width
+  const start = Math.atan2(opening.closed.y - opening.hinge.y, opening.closed.x - opening.hinge.x)
+  const end = Math.atan2(opening.open.y - opening.hinge.y, opening.open.x - opening.hinge.x)
+  const inSweep = (x: number, y: number, pad: number) => {
+    const dx = x - opening.hinge.x
+    const dy = y - opening.hinge.y
+    const dist = Math.hypot(dx, dy)
+    if (dist > radius + pad || dist < 4) return false
+    const ang = Math.atan2(dy, dx)
+    return angleBetween(start, end, ang)
+  }
+  if (hits.some((hit) => inSweep(hit.x, hit.y, hit.r))) return true
+  return others.some((other, i) => i !== index && other.kind !== 'window' && inSweep(other.hinge.x, other.hinge.y, other.width * 0.35))
+}
+
+function angleBetween(start: number, end: number, value: number): boolean {
+  const span = (end - start + Math.PI * 6) % (Math.PI * 2)
+  const off = (value - start + Math.PI * 6) % (Math.PI * 2)
+  return off <= span + 0.08 || span > Math.PI * 2 - 0.08
+}
+
+function onSeg(point: Point, seg: Seg): boolean {
+  const dx = seg.x2 - seg.x1
+  const dy = seg.y2 - seg.y1
+  const len = Math.hypot(dx, dy) || 1
+  const t = ((point.x - seg.x1) * dx + (point.y - seg.y1) * dy) / (len * len)
+  if (t < -0.02 || t > 1.02) return false
+  const px = seg.x1 + dx * t
+  const py = seg.y1 + dy * t
+  return Math.hypot(point.x - px, point.y - py) < 8
+}
+
+function siteMarks(rooms: { name: string; kind?: string; x: number; y: number; w: number; d: number; wet: boolean }[]): CadStroke[] {
+  const strokes: CadStroke[] = []
+  for (const room of rooms) {
+    const level = floorLevel(room)
+    if (!level || level === 'FL ±0') continue
+    const inset = 6
+    const doorW = Math.min(90, room.w - 16)
+    const x = room.x + (room.w - doorW) / 2
+    const y = room.kind === 'entrance' || room.name.includes('현관') ? room.y + inset : room.y + room.d - inset - 4
+    strokes.push({
+      layer: 'A-WALL-FIN',
+      kind: 'line',
+      a: toCadCoordinates({ x, y }),
+      b: toCadCoordinates({ x: x + doorW, y }),
+    })
+    strokes.push({
+      layer: 'A-WALL-FIN',
+      kind: 'line',
+      a: toCadCoordinates({ x, y: y + 3 }),
+      b: toCadCoordinates({ x: x + doorW, y: y + 3 }),
+    })
+    if (room.wet || room.name.includes('발코니')) {
+      const drain = { x: room.x + room.w / 2, y: room.y + 40 }
+      strokes.push(...slopeArrows(room, drain))
+    }
+  }
+  return strokes
+}
+
+function slopeArrows(room: { x: number; y: number; w: number; d: number }, drain: Point): CadStroke[] {
+  const starts = [
+    { x: room.x + 20, y: room.y + 20 },
+    { x: room.x + room.w - 20, y: room.y + 20 },
+    { x: room.x + 20, y: room.y + room.d - 20 },
+    { x: room.x + room.w - 20, y: room.y + room.d - 20 },
+  ]
+  return starts.flatMap((start) => {
+    const a = toCadCoordinates(start)
+    const b = toCadCoordinates({ x: (start.x + drain.x) / 2, y: (start.y + drain.y) / 2 })
+    return [
+      { layer: 'A-FIXT' as const, kind: 'line' as const, a, b },
+      { layer: 'A-FIXT' as const, kind: 'line' as const, a: b, b: { x: b.x - 40, y: b.y + 40 } },
+      { layer: 'A-FIXT' as const, kind: 'line' as const, a: b, b: { x: b.x + 40, y: b.y + 40 } },
+    ]
+  })
 }
 
 function openingOnEdge(outline: Point[], opening: Opening, ccw: boolean, index: number): OpeningGeom {

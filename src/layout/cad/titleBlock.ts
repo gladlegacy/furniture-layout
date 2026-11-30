@@ -3,7 +3,7 @@ import type { CadStroke, CadText } from './types.ts'
 
 type Box = { minX: number; minY: number; maxX: number; maxY: number }
 
-export function buildTitleBlock(content: Box, title: string): { strokes: CadStroke[]; texts: CadText[] } {
+export function buildTitleBlock(content: Box, title: string, extra?: { drawingNo?: string; project?: string }): { strokes: CadStroke[]; texts: CadText[] } {
   const margin = 2200
   const minX = content.minX - margin
   const minY = content.minY - margin
@@ -39,10 +39,10 @@ export function buildTitleBlock(content: Box, title: string): { strokes: CadStro
   const date = new Date()
   const stamp = `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, '0')}.${String(date.getDate()).padStart(2, '0')}`
   const cells: [string, string, number][] = [
-    ['공사명', '가구 배치 평면', 0.86],
+    ['공사명', extra?.project || '가구 배치 평면', 0.86],
     ['도면명', title || '평면 시안', 0.61],
     ['축척', 'A1=1/150', 0.39],
-    ['도면번호', 'A-101', 0.14],
+    ['도면번호', extra?.drawingNo || 'A-101', 0.14],
   ]
   for (const [key, value, frac] of cells) {
     const y = ty + tableH * frac

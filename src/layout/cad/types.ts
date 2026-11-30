@@ -93,7 +93,7 @@ export type CadDimension = {
 export type CadHatch = {
   id: string
   layer: CadLayer
-  pattern: 'ANSI31' | 'SOLID' | 'NET'
+  pattern: 'ANSI31' | 'SOLID' | 'NET' | 'BATTING'
   angle: number
   spacing: number
   points: CadPoint[]

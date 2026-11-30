@@ -22,6 +22,10 @@ export type CadLayerName =
   | 'A-ANNO-TEXT'
   | 'A-TEXT'
   | 'A-ANNO-TTLB'
+  | 'A-SECT-STR'
+  | 'A-SECT-ELEV'
+  | 'A-SECT-FIN'
+  | 'A-SECT-INS'
 
 export type CadLayer = {
   name: CadLayerName
@@ -47,9 +51,10 @@ export const CAD_PRESET = {
   frame: 40,
   leaf: 40,
   glassGap: 18,
-  hatch: { pattern: 'SOLID' as const, angle: 45, spacing: 25 },
+  hatch: { pattern: 'SOLID' as const, angle: 45, spacing: 50 },
   tile: 300,
-  dim: { tier1: 1200, tier2: 2400, tier3: 3600, textHeight: 160, tick: 90, bubble: 360, gridOverrun: 5200 },
+  dim: { tier1: 1200, tier2: 2400, tier3: 3600, textHeight: 160, tick: 90, bubble: 360, gridOverrun: 5200, exo: 100, textLift: 140 },
+  jamb: 120,
   text: { room: 280, sub: 180, tag: 160, title: 320 },
 }
 
@@ -58,16 +63,16 @@ export const CAD_LAYERS: Record<string, CadLayer> = {
   cline: { name: 'A-CLINE', color: 1, label: '중심선', linetype: 'CENTER', lineweight: 9 },
   structure: { name: 'A-WALL-STR', color: 7, label: 'RC 내력벽', linetype: 'CONTINUOUS', lineweight: 40 },
   structureLegacy: { name: 'A-WALL-STRU', color: 7, label: 'RC 내력벽', linetype: 'CONTINUOUS', lineweight: 40 },
-  partition: { name: 'A-WALL-PART', color: 8, label: '비내력벽', linetype: 'CONTINUOUS', lineweight: 13 },
+  partition: { name: 'A-WALL-PART', color: 8, label: '비내력벽', linetype: 'CONTINUOUS', lineweight: 18 },
   finish: { name: 'A-WALL-FIN', color: 8, label: '마감선', linetype: 'CONTINUOUS', lineweight: 18 },
   wall: { name: 'A-WALL', color: 7, label: '벽체', linetype: 'CONTINUOUS', lineweight: 40 },
   column: { name: 'A-COL', color: 7, label: '기둥', linetype: 'CONTINUOUS', lineweight: 40 },
-  door: { name: 'A-DOOR', color: 2, label: '문', linetype: 'CONTINUOUS', lineweight: 15 },
+  door: { name: 'A-DOOR', color: 2, label: '문', linetype: 'CONTINUOUS', lineweight: 13 },
   swing: { name: 'A-DOOR-SWING', color: 2, label: '문 개폐호', linetype: 'HIDDEN', lineweight: 13 },
-  glazing: { name: 'A-GLAZ', color: 4, label: '창호', linetype: 'CONTINUOUS', lineweight: 15 },
-  window: { name: 'A-WIND', color: 4, label: '창문', linetype: 'CONTINUOUS', lineweight: 15 },
-  fixture: { name: 'A-FIXT', color: 2, label: '위생기구', linetype: 'CONTINUOUS', lineweight: 15 },
-  furniture: { name: 'A-FURN', color: 4, label: '가구', linetype: 'CONTINUOUS', lineweight: 15 },
+  glazing: { name: 'A-GLAZ', color: 4, label: '창호', linetype: 'CONTINUOUS', lineweight: 13 },
+  window: { name: 'A-WIND', color: 4, label: '창문', linetype: 'CONTINUOUS', lineweight: 13 },
+  fixture: { name: 'A-FIXT', color: 2, label: '위생기구', linetype: 'CONTINUOUS', lineweight: 13 },
+  furniture: { name: 'A-FURN', color: 4, label: '가구', linetype: 'CONTINUOUS', lineweight: 13 },
   hatch: { name: 'A-HATCH', color: 8, label: '해치', linetype: 'CONTINUOUS', lineweight: 5 },
   shaft: { name: 'A-SHAFT', color: 5, label: 'PD/AD/EPS', linetype: 'CONTINUOUS', lineweight: 25 },
   dimension: { name: 'A-ANNO-DIMS', color: 8, label: '치수', linetype: 'CONTINUOUS', lineweight: 9 },
@@ -75,6 +80,10 @@ export const CAD_LAYERS: Record<string, CadLayer> = {
   anno: { name: 'A-ANNO-TEXT', color: 7, label: '문자', linetype: 'CONTINUOUS', lineweight: 18 },
   text: { name: 'A-TEXT', color: 7, label: '문자', linetype: 'CONTINUOUS', lineweight: 18 },
   title: { name: 'A-ANNO-TTLB', color: 7, label: '도곽', linetype: 'CONTINUOUS', lineweight: 25 },
+  sectionCut: { name: 'A-SECT-STR', color: 7, label: '단면 절단 구조', linetype: 'CONTINUOUS', lineweight: 45 },
+  sectionElev: { name: 'A-SECT-ELEV', color: 8, label: '단면 투영', linetype: 'CONTINUOUS', lineweight: 13 },
+  sectionFin: { name: 'A-SECT-FIN', color: 8, label: '단면 마감', linetype: 'CONTINUOUS', lineweight: 18 },
+  sectionIns: { name: 'A-SECT-INS', color: 8, label: '단열재', linetype: 'CONTINUOUS', lineweight: 5 },
 }
 
 export function cadLayerOf(kind: keyof typeof CAD_LAYERS): CadLayer {

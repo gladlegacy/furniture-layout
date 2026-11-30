@@ -1,5 +1,5 @@
 import type { CadPoint } from './coordinates.ts'
-import { presetLayers } from './preset.ts'
+import { CAD_LINETYPES, CAD_PRESET, presetLayers } from './preset.ts'
 import type { CadDimension, CadDocument, CadDoor, CadHatch, CadStroke, CadText, CadWall, CadWindow, CadSource } from './types.ts'
 
 type Pair = [number, string | number]
@@ -17,14 +17,14 @@ class Handles {
 export function writeDxf(document: CadDocument): string {
   const handles = new Handles()
   const layers = document.layers.length ? document.layers : presetLayers()
-  const box = boundsOf(document)
+  const view = viewOf(boundsOf(document))
   const model = handles.next()
   const paper = handles.next()
   const dict = handles.next()
   const group = handles.next()
   const body: Pair[] = [
-    ...header(box),
-    ...tables(layers, handles, model, paper),
+    ...header(view),
+    ...tables(layers, handles, model, paper, view),
     ...blocks(handles, model, paper),
     [0, 'SECTION'],
     [2, 'ENTITIES'],
@@ -50,12 +50,29 @@ export function downloadDxf(source: CadSource, filename = 'plan.dwg'): void {
   })
 }
 
-function header(box: Box): Pair[] {
+type View = { minX: number; minY: number; maxX: number; maxY: number; cx: number; cy: number; viewHeight: number; aspect: number }
+
+function viewOf(box: Box): View {
   const pad = 4000
   const minX = box.minX - pad
   const minY = box.minY - pad
   const maxX = box.maxX + pad
   const maxY = box.maxY + pad
+  const width = Math.max(maxX - minX, 1)
+  const height = Math.max(maxY - minY, 1)
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    cx: (minX + maxX) / 2,
+    cy: (minY + maxY) / 2,
+    viewHeight: Math.max(width, height) * 1.25,
+    aspect: 1.4,
+  }
+}
+
+function header(view: View): Pair[] {
   return [
     [0, 'SECTION'],
     [2, 'HEADER'],
@@ -70,19 +87,24 @@ function header(box: Box): Pair[] {
     [20, 0],
     [30, 0],
     [9, '$EXTMIN'],
-    [10, n(minX)],
-    [20, n(minY)],
+    [10, n(view.minX)],
+    [20, n(view.minY)],
     [30, 0],
     [9, '$EXTMAX'],
-    [10, n(maxX)],
-    [20, n(maxY)],
+    [10, n(view.maxX)],
+    [20, n(view.maxY)],
     [30, 0],
     [9, '$LIMMIN'],
-    [10, n(minX)],
-    [20, n(minY)],
+    [10, n(view.minX)],
+    [20, n(view.minY)],
     [9, '$LIMMAX'],
-    [10, n(maxX)],
-    [20, n(maxY)],
+    [10, n(view.maxX)],
+    [20, n(view.maxY)],
+    [9, '$VIEWCTR'],
+    [10, n(view.cx)],
+    [20, n(view.cy)],
+    [9, '$VIEWSIZE'],
+    [40, n(view.viewHeight)],
     [9, '$ORTHOMODE'],
     [70, 0],
     [9, '$REGENMODE'],
@@ -103,11 +125,57 @@ function header(box: Box): Pair[] {
     [70, 4],
     [9, '$MEASUREMENT'],
     [70, 1],
+    [9, '$TILEMODE'],
+    [70, 1],
     [0, 'ENDSEC'],
   ]
 }
 
-function tables(layers: CadDocument['layers'], handles: Handles, model: string, paper: string): Pair[] {
+function activeVport(view: View, handles: Handles): Pair[] {
+  return [
+    [0, 'VPORT'],
+    [5, handles.next()],
+    [100, 'AcDbSymbolTableRecord'],
+    [100, 'AcDbViewportTableRecord'],
+    [2, '*Active'],
+    [70, 0],
+    [10, 0],
+    [20, 0],
+    [11, 1],
+    [21, 1],
+    [12, n(view.cx)],
+    [22, n(view.cy)],
+    [13, 0],
+    [23, 0],
+    [14, 10],
+    [24, 10],
+    [15, 10],
+    [25, 10],
+    [16, 0],
+    [26, 0],
+    [36, 1],
+    [17, 0],
+    [27, 0],
+    [37, 0],
+    [40, n(view.viewHeight)],
+    [41, n(view.aspect)],
+    [42, 50],
+    [43, 0],
+    [44, 0],
+    [50, 0],
+    [51, 0],
+    [71, 0],
+    [72, 100],
+    [73, 1],
+    [74, 3],
+    [75, 0],
+    [76, 0],
+    [77, 0],
+    [78, 0],
+  ]
+}
+
+function tables(layers: CadDocument['layers'], handles: Handles, model: string, paper: string, view: View): Pair[] {
   const dimId = handles.next()
   return [
     [0, 'SECTION'],
@@ -116,7 +184,8 @@ function tables(layers: CadDocument['layers'], handles: Handles, model: string, 
     [2, 'VPORT'],
     [5, handles.next()],
     [100, 'AcDbSymbolTable'],
-    [70, 0],
+    [70, 1],
+    ...activeVport(view, handles),
     [0, 'ENDTAB'],
     [0, 'TABLE'],
     [2, 'LTYPE'],
@@ -432,10 +501,23 @@ function hatchEntities(hatch: CadHatch, handles: Handles): Pair[] {
     for (let y = minY; y <= maxY; y += step) strokes.push(...line(hatch.layer.name, { x: minX, y }, { x: maxX, y }, handles))
     return strokes
   }
-  const spacing = hatch.pattern === 'SOLID' ? 25 : Math.max(hatch.spacing || 50, 40)
+  if (hatch.pattern === 'BATTING') {
+    const step = Math.max(hatch.spacing || 80, 50)
+    const strokes: Pair[] = []
+    let count = 0
+    for (let x = minX; x < maxX && count < 64; x += step) {
+      const mid = Math.min(maxX, x + step / 2)
+      const end = Math.min(maxX, x + step)
+      strokes.push(...line(hatch.layer.name, { x, y: minY }, { x: mid, y: maxY }, handles))
+      strokes.push(...line(hatch.layer.name, { x: mid, y: maxY }, { x: end, y: minY }, handles))
+      count += 1
+    }
+    return strokes
+  }
+  const spacing = Math.max(hatch.spacing || 50, 40)
   const strokes: Pair[] = []
   let count = 0
-  for (let s = minX + minY; s <= maxX + maxY && count < 80; s += spacing) {
+  for (let s = minX + minY; s <= maxX + maxY && count < 48; s += spacing) {
     const clipped = clipDiag(minX, minY, maxX, maxY, s)
     if (!clipped) continue
     strokes.push(...line(hatch.layer.name, clipped[0], clipped[1], handles))
@@ -486,11 +568,20 @@ function dimensionEntities(dim: CadDimension, handles: Handles): Pair[] {
   const a = { x: dim.p1.x + shift.x, y: dim.p1.y + shift.y }
   const b = { x: dim.p2.x + shift.x, y: dim.p2.y + shift.y }
   return [
-    ...line(dim.layer.name, dim.p1, a, handles),
-    ...line(dim.layer.name, dim.p2, b, handles),
+    ...line(dim.layer.name, exoPoint(dim.p1, a), a, handles),
+    ...line(dim.layer.name, exoPoint(dim.p2, b), b, handles),
     ...line(dim.layer.name, a, b, handles),
     ...textEntity(dim.layer.name, dim.x, dim.y, dim.textHeight, dim.rotation, dim.content, handles),
   ]
+}
+
+function exoPoint(from: CadPoint, to: CadPoint): CadPoint {
+  const dx = to.x - from.x
+  const dy = to.y - from.y
+  const len = Math.hypot(dx, dy)
+  const exo = CAD_PRESET.dim.exo
+  if (len <= exo + 1) return from
+  return { x: from.x + (dx / len) * exo, y: from.y + (dy / len) * exo }
 }
 
 function strokeEntities(stroke: CadStroke, handles: Handles): Pair[] {
@@ -529,6 +620,11 @@ function closedLines(layer: string, points: CadPoint[], handles: Handles, closed
 
 function line(layer: string, a: CadPoint, b: CadPoint, handles: Handles): Pair[] {
   if (Math.hypot(b.x - a.x, b.y - a.y) < 0.5) return []
+  if (layer === 'A-DOOR-SWING') return dashedLine(layer, a, b, handles)
+  return rawLine(layer, a, b, handles)
+}
+
+function rawLine(layer: string, a: CadPoint, b: CadPoint, handles: Handles): Pair[] {
   return [
     [0, 'LINE'],
     [5, handles.next()],
@@ -544,8 +640,63 @@ function line(layer: string, a: CadPoint, b: CadPoint, handles: Handles): Pair[]
   ]
 }
 
+function dashedLine(layer: string, a: CadPoint, b: CadPoint, handles: Handles): Pair[] {
+  const pattern = CAD_LINETYPES.HIDDEN.pattern
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy)
+  if (len < 2) return []
+  const ux = dx / len
+  const uy = dy / len
+  const out: Pair[] = []
+  let t = 0
+  let i = 0
+  while (t < len - 0.5) {
+    const dash = pattern[i % pattern.length]!
+    const next = Math.min(len, t + Math.abs(dash))
+    if (dash > 0) {
+      out.push(...rawLine(layer, { x: a.x + ux * t, y: a.y + uy * t }, { x: a.x + ux * next, y: a.y + uy * next }, handles))
+    }
+    t = next
+    i += 1
+  }
+  return out
+}
+
+function dashedArc(layer: string, center: CadPoint, radius: number, start: number, end: number, handles: Handles): Pair[] {
+  const pattern = CAD_LINETYPES.HIDDEN.pattern
+  const sweep = ((end - start) + 360) % 360 || 90
+  const arcLen = (sweep * Math.PI / 180) * radius
+  const out: Pair[] = []
+  let t = 0
+  let i = 0
+  while (t < arcLen - 0.5) {
+    const dash = pattern[i % pattern.length]!
+    const next = Math.min(arcLen, t + Math.abs(dash))
+    if (dash > 0) {
+      const a0 = start + (t / arcLen) * sweep
+      const a1 = start + (next / arcLen) * sweep
+      const steps = Math.max(1, Math.round((next - t) / 60))
+      for (let s = 0; s < steps; s++) {
+        const u0 = a0 + ((a1 - a0) * s) / steps
+        const u1 = a0 + ((a1 - a0) * (s + 1)) / steps
+        out.push(...rawLine(layer, polar(center, radius, u0), polar(center, radius, u1), handles))
+      }
+    }
+    t = next
+    i += 1
+  }
+  return out
+}
+
+function polar(center: CadPoint, radius: number, deg: number): CadPoint {
+  const rad = (deg * Math.PI) / 180
+  return { x: center.x + Math.cos(rad) * radius, y: center.y + Math.sin(rad) * radius }
+}
+
 function arc(layer: string, center: CadPoint, radius: number, start: number, end: number, handles: Handles): Pair[] {
   if (radius < 0.5) return []
+  if (layer === 'A-DOOR-SWING') return dashedArc(layer, center, radius, start, end, handles)
   return [
     [0, 'ARC'],
     [5, handles.next()],

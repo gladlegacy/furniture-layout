@@ -47,12 +47,22 @@ export function buildGridAnnotation(
   for (const side of sides) {
     const chain = chainAlong(side.axis, side.from, side.to, openings, side.at)
     const grid = side.axis === 'x' ? xs : ys
-    chain.tier1.forEach((span, i) => dimensions.push(dimOf(`${side.prefix}1-${i}`, span, side, 1)))
-    gridSpans(grid).forEach((span, i) => dimensions.push(dimOf(`${side.prefix}2-${i}`, span, side, 2)))
-    dimensions.push(dimOf(`${side.prefix}3`, { a: side.from, b: side.to }, side, 3))
+    const overall = Math.round(Math.abs(side.to - side.from) * 10)
+    const inner = reconcile(chain.tier1, overall)
+    const spans = reconcile(gridSpans(grid), overall)
+    inner.forEach((span, i) => dimensions.push(dimOf(`${side.prefix}1-${i}`, span, side, 1)))
+    spans.forEach((span, i) => dimensions.push(dimOf(`${side.prefix}2-${i}`, span, side, 2)))
+    dimensions.push(dimOf(`${side.prefix}3`, { a: side.from, b: side.to, mm: overall }, side, 3))
   }
   for (const dim of dimensions) strokes.push(...ticksOf(dim))
   return { strokes, texts, dimensions }
+}
+
+export function dimSumMm(dimensions: CadDimension[], prefix: string, tier: 1 | 2 | 3): number {
+  return dimensions.filter((item) => item.id.startsWith(prefix) && item.tier === tier).reduce((sum, item) => {
+    const value = Number(item.content.replace(/,/g, ''))
+    return sum + (Number.isFinite(value) ? value : 0)
+  }, 0)
 }
 
 export function columnMarks(bounds: GridBounds): { hatches: { x: number; y: number; w: number; d: number }[]; strokes: CadStroke[] } {
@@ -124,23 +134,40 @@ function chainAlong(
   return { tier1 }
 }
 
+function reconcile(spans: { a: number; b: number }[], totalMm: number): { a: number; b: number; mm: number }[] {
+  if (!spans.length) return [{ a: 0, b: 0, mm: totalMm }].filter((span) => span.mm > 0)
+  const raw = spans.map((span) => Math.max(1, Math.round(Math.abs(span.b - span.a) * 10)))
+  let gap = totalMm - raw.reduce((sum, value) => sum + value, 0)
+  for (let i = raw.length - 1; i >= 0 && gap !== 0; i--) {
+    const step = gap > 0 ? 1 : -1
+    if (raw[i]! + step < 1) continue
+    raw[i]! += step
+    gap -= step
+  }
+  if (gap !== 0 && raw.length) raw[raw.length - 1]! += gap
+  return spans.map((span, index) => ({ a: span.a, b: span.b, mm: raw[index]! }))
+}
+
 function dimOf(
   id: string,
-  span: { a: number; b: number },
+  span: { a: number; b: number; mm?: number },
   side: { axis: 'x' | 'y'; at: number; normal: { x: number; y: number } },
   tier: 1 | 2 | 3,
 ): CadDimension {
   const offsetCm = CAD_PRESET.dim[`tier${tier}`] / 10
+  const liftCm = CAD_PRESET.dim.textLift / 10
   const nx = side.normal.x
   const ny = side.normal.y
   const a = side.axis === 'x' ? { x: span.a, y: side.at } : { x: side.at, y: span.a }
   const b = side.axis === 'x' ? { x: span.b, y: side.at } : { x: side.at, y: span.b }
   const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
   const offsetPoint = { x: mid.x + nx * offsetCm, y: mid.y + ny * offsetCm }
+  const textAt = { x: offsetPoint.x + nx * liftCm, y: offsetPoint.y + ny * liftCm }
   const p1 = toCadCoordinates(a)
   const p2 = toCadCoordinates(b)
   const off = toCadCoordinates(offsetPoint)
-  const lengthMm = Math.abs(span.b - span.a) * 10
+  const text = toCadCoordinates(textAt)
+  const lengthMm = span.mm ?? Math.round(Math.abs(span.b - span.a) * 10)
   return {
     id,
     layer: cadLayerOf('dim'),
@@ -152,8 +179,8 @@ function dimOf(
     content: formatArchMm(lengthMm),
     textHeight: CAD_PRESET.dim.textHeight,
     rotation: side.axis === 'x' ? 0 : 90,
-    x: off.x,
-    y: off.y,
+    x: text.x,
+    y: text.y,
   }
 }
 

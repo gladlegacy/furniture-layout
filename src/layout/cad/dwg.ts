@@ -17,7 +17,7 @@ import {
   XYZ,
 } from '@node-projects/acad-ts'
 import type { CadPoint } from './coordinates.ts'
-import { presetLayers } from './preset.ts'
+import { CAD_LINETYPES, CAD_PRESET, presetLayers } from './preset.ts'
 import type { CadDimension, CadDocument, CadDoor, CadHatch, CadStroke, CadText, CadWall, CadWindow } from './types.ts'
 
 type Box = { minX: number; minY: number; maxX: number; maxY: number }
@@ -156,9 +156,21 @@ function addHatch(ctx: Ctx, hatch: CadHatch): void {
     for (let y = minY; y <= maxY; y += step) addLine(ctx, hatch.layer.name, { x: minX, y }, { x: maxX, y })
     return
   }
-  const spacing = hatch.pattern === 'SOLID' ? 25 : Math.max(hatch.spacing || 50, 40)
+  if (hatch.pattern === 'BATTING') {
+    const step = Math.max(hatch.spacing || 80, 50)
+    let count = 0
+    for (let x = minX; x < maxX && count < 64; x += step) {
+      const mid = Math.min(maxX, x + step / 2)
+      const end = Math.min(maxX, x + step)
+      addLine(ctx, hatch.layer.name, { x, y: minY }, { x: mid, y: maxY })
+      addLine(ctx, hatch.layer.name, { x: mid, y: maxY }, { x: end, y: minY })
+      count += 1
+    }
+    return
+  }
+  const spacing = hatch.pattern === 'SOLID' ? Math.max(hatch.spacing || 50, 40) : Math.max(hatch.spacing || 50, 40)
   let count = 0
-  for (let s = minX + minY; s <= maxX + maxY && count < 80; s += spacing) {
+  for (let s = minX + minY; s <= maxX + maxY && count < 48; s += spacing) {
     const clipped = clipDiag(minX, minY, maxX, maxY, s)
     if (!clipped) continue
     addLine(ctx, hatch.layer.name, clipped[0], clipped[1])
@@ -166,7 +178,7 @@ function addHatch(ctx: Ctx, hatch: CadHatch): void {
   }
   if (hatch.pattern === 'SOLID') {
     let cross = 0
-    for (let s = minX - maxY; s <= maxX - minY && cross < 80; s += spacing) {
+    for (let s = minX - maxY; s <= maxX - minY && cross < 48; s += spacing) {
       const a = { x: minX, y: minX - s }
       const b = { x: maxX, y: maxX - s }
       const y1 = Math.max(minY, Math.min(maxY, a.y))
@@ -204,10 +216,19 @@ function addDimension(ctx: Ctx, dim: CadDimension): void {
   const shift = { x: dim.offsetPoint.x - (dim.p1.x + dim.p2.x) / 2, y: dim.offsetPoint.y - (dim.p1.y + dim.p2.y) / 2 }
   const a = { x: dim.p1.x + shift.x, y: dim.p1.y + shift.y }
   const b = { x: dim.p2.x + shift.x, y: dim.p2.y + shift.y }
-  addLine(ctx, dim.layer.name, dim.p1, a)
-  addLine(ctx, dim.layer.name, dim.p2, b)
+  addLine(ctx, dim.layer.name, exoPoint(dim.p1, a), a)
+  addLine(ctx, dim.layer.name, exoPoint(dim.p2, b), b)
   addLine(ctx, dim.layer.name, a, b)
   addText(ctx, dim.layer.name, dim.x, dim.y, dim.textHeight, dim.rotation, dim.content)
+}
+
+function exoPoint(from: CadPoint, to: CadPoint): CadPoint {
+  const dx = to.x - from.x
+  const dy = to.y - from.y
+  const len = Math.hypot(dx, dy)
+  const exo = CAD_PRESET.dim.exo
+  if (len <= exo + 1) return from
+  return { x: from.x + (dx / len) * exo, y: from.y + (dy / len) * exo }
 }
 
 function addStroke(ctx: Ctx, stroke: CadStroke): void {
@@ -243,16 +264,76 @@ function addClosed(ctx: Ctx, layer: string, points: CadPoint[], closed = true): 
 
 function addLine(ctx: Ctx, layer: string, a: CadPoint, b: CadPoint): void {
   if (Math.hypot(b.x - a.x, b.y - a.y) < 0.5) return
+  if (layer === 'A-DOOR-SWING') {
+    addDashedLine(ctx, layer, a, b)
+    return
+  }
+  rawLine(ctx, layer, a, b)
+}
+
+function addArc(ctx: Ctx, layer: string, center: CadPoint, radius: number, startDeg: number, endDeg: number): void {
+  if (radius < 0.5) return
+  if (layer === 'A-DOOR-SWING') {
+    addDashedArc(ctx, layer, center, radius, startDeg, endDeg)
+    return
+  }
+  const arc = new Arc(pt(center), n(radius), toRad(startDeg), toRad(endDeg))
+  arc.layer = ctx.layerOf(layer)
+  ctx.model.entities.add(arc)
+}
+
+function rawLine(ctx: Ctx, layer: string, a: CadPoint, b: CadPoint): void {
   const line = new Line(pt(a), pt(b))
   line.layer = ctx.layerOf(layer)
   ctx.model.entities.add(line)
 }
 
-function addArc(ctx: Ctx, layer: string, center: CadPoint, radius: number, startDeg: number, endDeg: number): void {
-  if (radius < 0.5) return
-  const arc = new Arc(pt(center), n(radius), toRad(startDeg), toRad(endDeg))
-  arc.layer = ctx.layerOf(layer)
-  ctx.model.entities.add(arc)
+function addDashedLine(ctx: Ctx, layer: string, a: CadPoint, b: CadPoint): void {
+  const pattern = CAD_LINETYPES.HIDDEN.pattern
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len = Math.hypot(dx, dy)
+  if (len < 2) return
+  const ux = dx / len
+  const uy = dy / len
+  let t = 0
+  let i = 0
+  while (t < len - 0.5) {
+    const dash = pattern[i % pattern.length]!
+    const next = Math.min(len, t + Math.abs(dash))
+    if (dash > 0) rawLine(ctx, layer, { x: a.x + ux * t, y: a.y + uy * t }, { x: a.x + ux * next, y: a.y + uy * next })
+    t = next
+    i += 1
+  }
+}
+
+function addDashedArc(ctx: Ctx, layer: string, center: CadPoint, radius: number, startDeg: number, endDeg: number): void {
+  const pattern = CAD_LINETYPES.HIDDEN.pattern
+  const sweep = ((endDeg - startDeg) + 360) % 360 || 90
+  const arcLen = (sweep * Math.PI / 180) * radius
+  let t = 0
+  let i = 0
+  while (t < arcLen - 0.5) {
+    const dash = pattern[i % pattern.length]!
+    const next = Math.min(arcLen, t + Math.abs(dash))
+    if (dash > 0) {
+      const a0 = startDeg + (t / arcLen) * sweep
+      const a1 = startDeg + (next / arcLen) * sweep
+      const steps = Math.max(1, Math.round((next - t) / 60))
+      for (let s = 0; s < steps; s++) {
+        const u0 = a0 + ((a1 - a0) * s) / steps
+        const u1 = a0 + ((a1 - a0) * (s + 1)) / steps
+        rawLine(ctx, layer, polar(center, radius, u0), polar(center, radius, u1))
+      }
+    }
+    t = next
+    i += 1
+  }
+}
+
+function polar(center: CadPoint, radius: number, deg: number): CadPoint {
+  const rad = (deg * Math.PI) / 180
+  return { x: center.x + Math.cos(rad) * radius, y: center.y + Math.sin(rad) * radius }
 }
 
 function koreanTextStyle(dwg: DwgFile): TextStyle {
@@ -354,6 +435,7 @@ function minorArc(start: number, end: number): { start: number; end: number } {
 
 function weightOf(value: number): LineWeightType {
   if (value >= 50) return LineWeightType.W50
+  if (value >= 45) return LineWeightType.W50
   if (value >= 40) return LineWeightType.W40
   if (value >= 25) return LineWeightType.W25
   if (value >= 18) return LineWeightType.W18
