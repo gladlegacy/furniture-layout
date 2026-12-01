@@ -1,7 +1,7 @@
 import { boundsOf } from '../polygon.ts'
 import { doorSwingPoints, passageSpans, planBounds, roomDoors, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom } from '../unitPlan.ts'
 import { CAD_PRESET } from './preset.ts'
-import type { SectionBehind, SectionCut, SectionHit, SectionSlice } from './sectionTypes.ts'
+import type { SectionAxis, SectionBehind, SectionCut, SectionHit, SectionSlice } from './sectionTypes.ts'
 import type { CadSource } from './types.ts'
 import type { Placed, Scene } from '../../types.ts'
 
@@ -31,6 +31,28 @@ export function planSectionCuts(plan: UnitPlan): SectionCut[] {
 export function planSectionCut(plan: UnitPlan, mark = 'A'): SectionCut {
   const pair = planSectionCuts(plan)
   return pair.find((cut) => cut.mark === mark) ?? pair[0]!
+}
+
+const H_MARKS = ['A', 'C', 'E', 'G', 'I', 'K', 'M', 'O']
+const V_MARKS = ['B', 'D', 'F', 'H', 'J', 'L', 'N', 'P']
+export const MAX_CUTS_PER_AXIS = H_MARKS.length
+
+export function nextCutMark(cuts: SectionCut[], axis: SectionAxis): string | null {
+  const pool = axis === 'h' ? H_MARKS : V_MARKS
+  const used = new Set(cuts.map((cut) => cut.mark))
+  return pool.find((mark) => !used.has(mark)) ?? null
+}
+
+export function nextCutAt(plan: UnitPlan, cuts: SectionCut[], axis: SectionAxis): number {
+  const box = planBounds(plan.rooms)
+  const max = axis === 'h' ? box.depth : box.width
+  const used = cuts.filter((cut) => cut.axis === axis).map((cut) => cut.at)
+  const gap = Math.max(36, max * 0.08)
+  for (const t of [0.5, 0.28, 0.72, 0.4, 0.6, 0.18, 0.82, 0.35]) {
+    const at = Math.round(max * t)
+    if (used.every((value) => Math.abs(value - at) > gap)) return Math.max(0, Math.min(max, at))
+  }
+  return Math.round(max / 2)
 }
 
 export function extractSectionSlice(source: CadSource, cut: SectionCut): SectionSlice {

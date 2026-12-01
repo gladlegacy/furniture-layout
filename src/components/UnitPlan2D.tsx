@@ -119,9 +119,6 @@ export function UnitPlan2D({
   activeCutId = null,
   cutTool = false,
   onPlaceCut,
-  onMoveCut,
-  onSelectCut,
-  onToggleLook,
   onToggleCutTool,
   onMakeSection,
 }: {
@@ -159,9 +156,6 @@ export function UnitPlan2D({
   activeCutId?: string | null
   cutTool?: boolean
   onPlaceCut?: (cut: Omit<SectionCut, 'id'>) => void
-  onMoveCut?: (id: string, at: number) => void
-  onSelectCut?: (id: string) => void
-  onToggleLook?: (id: string) => void
   onToggleCutTool?: () => void
   onMakeSection?: () => void
 }) {
@@ -169,7 +163,8 @@ export function UnitPlan2D({
   const roomDragRef = useRef<RoomDrag | null>(null)
   const resizeRef = useRef<ResizeDrag | null>(null)
   const cutStartRef = useRef<{ x: number; y: number } | null>(null)
-  const cutMoveRef = useRef<{ id: string; axis: SectionCut['axis'] } | null>(null)
+  const overPlanRef = useRef(false)
+  const hoverCmRef = useRef<{ x: number; y: number } | null>(null)
   const [roomDrag, setRoomDrag] = useState<RoomDrag | null>(null)
   const [resize, setResize] = useState<ResizeDrag | null>(null)
   const [hoverId, setHoverId] = useState<string | null>(null)
@@ -234,6 +229,27 @@ export function UnitPlan2D({
     }
   }, [sizeEdit, wallMenu, windowMenu, doorMenu, blankMenu])
 
+  useEffect(() => {
+    if (!onPlaceCut) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.closest('input, textarea, select') || target.isContentEditable)) return
+      const axis = event.code === 'KeyH' || event.key.toLowerCase() === 'h'
+        ? 'h' as const
+        : event.code === 'KeyV' || event.key.toLowerCase() === 'v'
+          ? 'v' as const
+          : null
+      if (!axis) return
+      if (!overPlanRef.current || !hoverCmRef.current) return
+      event.preventDefault()
+      const at = axis === 'h' ? hoverCmRef.current.y : hoverCmRef.current.x
+      onPlaceCut({ mark: axis === 'h' ? 'A' : 'B', axis, at, look: 1 })
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onPlaceCut])
+
   const openSizeEdit = (event: ReactMouseEvent<SVGGElement>, room: UnitRoom) => {
     event.preventDefault()
     event.stopPropagation()
@@ -270,14 +286,6 @@ export function UnitPlan2D({
     event.stopPropagation()
     cutStartRef.current = point
     return true
-  }
-
-  const beginCutMove = (event: ReactPointerEvent, cut: SectionCut) => {
-    if (event.button !== 0) return
-    event.preventDefault()
-    event.stopPropagation()
-    onSelectCut?.(cut.id)
-    cutMoveRef.current = { id: cut.id, axis: cut.axis }
   }
 
   const cutFromPointer = (start: { x: number; y: number }, point: { x: number; y: number }): Omit<SectionCut, 'id'> => {
@@ -408,13 +416,6 @@ export function UnitPlan2D({
   useEffect(() => {
     const move = (event: PointerEvent) => {
       const svg = svgRef.current
-      if (cutMoveRef.current && svg) {
-        const point = clientToCm(svg, event.clientX, event.clientY, padLeft, padTop, scale, depth)
-        if (!point) return
-        const at = cutMoveRef.current.axis === 'h' ? point.y : point.x
-        onMoveCut?.(cutMoveRef.current.id, at)
-        return
-      }
       if (cutStartRef.current && cutTool && onPlaceCut && svg) {
         const point = clientToCm(svg, event.clientX, event.clientY, padLeft, padTop, scale, depth)
         if (point) onPlaceCut(cutFromPointer(cutStartRef.current, point))
@@ -473,10 +474,6 @@ export function UnitPlan2D({
         if (spot && (spot.x !== moving.originX || spot.y !== moving.originY)) onMoveRoom?.(moving.id, spot.x, spot.y)
       }
       dragRef.current = null
-      if (cutMoveRef.current) {
-        cutMoveRef.current = null
-        return
-      }
       if (cutStartRef.current) finishCut(event)
     }
     window.addEventListener('pointermove', move)
@@ -485,7 +482,7 @@ export function UnitPlan2D({
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
     }
-  }, [currentCut, cutTool, depth, onMoveCut, onMoveRoom, onOpening, onPlaceCut, onResizeRoom, padLeft, padTop, plan.rooms, scale])
+  }, [currentCut, cutTool, depth, onMoveRoom, onOpening, onPlaceCut, onResizeRoom, padLeft, padTop, plan.rooms, scale])
 
   const startDrag = (event: ReactPointerEvent, room: UnitRoom, kind: OpeningKind, end: NodeEnd, opening: UnitOpening, slot = 0) => {
     if (event.button !== 0) return
@@ -498,7 +495,7 @@ export function UnitPlan2D({
   return (
     <figure className="plan">
       <figcaption>
-        <span>배치 시안</span>
+        <span>배치 시안 · H 가로 절단 · V 세로 절단</span>
         <span className="plan-zoom">
           {onSunWay && <SunControls sun={sunWay} onChange={onSunWay} />}
           <span className="seg">
@@ -523,7 +520,19 @@ export function UnitPlan2D({
           )}
         </span>
       </figcaption>
-      <svg ref={svgRef} className={[roomDrag?.moved ? 'moving-room' : '', resize?.moved ? `resizing-room resize-${edgeCursor(resize.edge)}` : '', cutTool ? 'cutting' : ''].filter(Boolean).join(' ') || undefined} viewBox={viewBox} role="img" aria-label="방 배치 평면도">
+      <svg
+        ref={svgRef}
+        className={[roomDrag?.moved ? 'moving-room' : '', resize?.moved ? `resizing-room resize-${edgeCursor(resize.edge)}` : '', cutTool ? 'cutting' : ''].filter(Boolean).join(' ') || undefined}
+        viewBox={viewBox}
+        role="img"
+        aria-label="방 배치 평면도. 커서를 두고 H는 가로 절단, V는 세로 절단입니다."
+        onPointerEnter={() => { overPlanRef.current = true }}
+        onPointerLeave={() => { overPlanRef.current = false }}
+        onPointerMove={(event) => {
+          const point = clientToCm(event.currentTarget, event.clientX, event.clientY, padLeft, padTop, scale, depth)
+          if (point) hoverCmRef.current = point
+        }}
+      >
         <rect className="plan-paper" x={-4000} y={-4000} width={8000} height={8000} fill="transparent" onContextMenu={openBlankMenu} onPointerDown={(event) => beginCut(event)} />
         <rect x={X(0)} y={Y(depth)} width={width * scale} height={depth * scale} fill={filled ? '#f4ecdf' : '#f7f5f2'} stroke={filled ? '#1c1c1c' : '#c8c2b6'} strokeWidth={filled ? 7 : 1.5} onContextMenu={openBlankMenu} onPointerDown={(event) => beginCut(event)} />
         {ordered.map((room) => (
@@ -728,20 +737,6 @@ export function UnitPlan2D({
         ))}
         <WallDimensions plan={plan} width={width} depth={depth} X={X} Y={Y} onResizeSpan={onResizeSpan} />
         <Sunlight width={width} depth={depth} scale={scale} X={X} Y={Y} way={sunWay} />
-        {cuts.map((cut) => (
-          <SectionCutMark
-            key={cut.id}
-            cut={cut}
-            width={width}
-            depth={depth}
-            active={cut.id === activeCutId}
-            X={X}
-            Y={Y}
-            onSelect={() => onSelectCut?.(cut.id)}
-            onMove={(event) => beginCutMove(event, cut)}
-            onToggleLook={() => onToggleLook?.(cut.id)}
-          />
-        ))}
       </svg>
       {sizeEdit && (
         <form
@@ -890,6 +885,16 @@ export function UnitPlan2D({
           >
             {pictureLabel(plan.rooms.find((room) => room.id === windowMenu.roomId))}
           </button>
+          <button
+            type="button"
+            className="wide"
+            onClick={() => {
+              onRemoveWindow?.(windowMenu.roomId)
+              setWindowMenu(null)
+            }}
+          >
+            창문 없애기
+          </button>
         </form>
       )}
       {doorMenu && (
@@ -979,7 +984,7 @@ function OpeningShape({
   )
   const stroke = kind === 'window' || !swing ? (
     <g onContextMenu={onWindowMenu}>
-      <title>{full ? '통창입니다. 우클릭하면 일반 창으로 바꿉니다.' : '우클릭하면 통창으로 바꿉니다.'}</title>
+      <title>{full ? '통창입니다. 우클릭하면 일반 창으로 바꾸거나 없앱니다.' : '우클릭하면 통창으로 바꾸거나 없앱니다.'}</title>
       <line x1={X(x)} y1={Y(y)} x2={X(x2)} y2={Y(y2)} stroke="transparent" strokeWidth={22} />
       <WindowStroke a={{ x, y }} b={{ x: x2, y: y2 }} X={X} Y={Y} full={full} />
     </g>
@@ -1422,60 +1427,6 @@ function Sunlight({
           <title>{`채광 ${sunBearingLabel(way)}`}</title>
         </g>
       </g>
-    </g>
-  )
-}
-
-function SectionCutMark({
-  cut,
-  width,
-  depth,
-  active,
-  X,
-  Y,
-  onSelect,
-  onMove,
-  onToggleLook,
-}: {
-  cut: SectionCut
-  width: number
-  depth: number
-  active: boolean
-  X: (value: number) => number
-  Y: (value: number) => number
-  onSelect: () => void
-  onMove: (event: ReactPointerEvent) => void
-  onToggleLook: () => void
-}) {
-  const horizontal = cut.axis === 'h'
-  const at = horizontal ? Math.max(0, Math.min(depth, cut.at)) : Math.max(0, Math.min(width, cut.at))
-  const x1 = X(horizontal ? 0 : at)
-  const y1 = Y(horizontal ? at : 0)
-  const x2 = X(horizontal ? width : at)
-  const y2 = Y(horizontal ? at : depth)
-  const r = 11
-  const look = cut.look >= 0 ? 1 : -1
-  const nx = horizontal ? 0 : look
-  const ny = horizontal ? -look : 0
-  const ink = cut.mark === 'B' ? '#1d4ed8' : '#b45309'
-  const label = cut.mark === 'B' ? '#1e3a8a' : '#9a3412'
-  const arrow = (cx: number, cy: number) => {
-    const tx = cx + nx * 22
-    const ty = cy + ny * 22
-    const px = -ny
-    const py = nx
-    return `${tx},${ty} ${cx + px * 7},${cy + py * 7} ${cx - px * 7},${cy - py * 7}`
-  }
-  return (
-    <g className={active ? 'section-cut on' : 'section-cut'} onClick={onSelect} onPointerDown={onMove} style={{ cursor: horizontal ? 'ns-resize' : 'ew-resize' }}>
-      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={16} />
-      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={ink} strokeWidth={active ? 2.4 : 1.6} strokeDasharray="10 5" />
-      <circle cx={x1} cy={y1} r={r} fill="#fff" stroke={ink} strokeWidth={1.6} />
-      <circle cx={x2} cy={y2} r={r} fill="#fff" stroke={ink} strokeWidth={1.6} />
-      <text x={x1} y={y1 + 4} textAnchor="middle" fontSize={11} fill={label}>{cut.mark}</text>
-      <text x={x2} y={y2 + 4} textAnchor="middle" fontSize={11} fill={label}>{cut.mark}'</text>
-      <polygon points={arrow(x1, y1)} fill={ink} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleLook() }} />
-      <polygon points={arrow(x2, y2)} fill={ink} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleLook() }} />
     </g>
   )
 }

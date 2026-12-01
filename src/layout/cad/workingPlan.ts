@@ -618,20 +618,17 @@ function autoFixtures(room: UnitRoom, placed: Placed[]): CadStroke[] {
     strokes.push(...shaftBox(room.x + 8, room.y + room.d - 68, 60, 60, 'PD'))
   }
   if (room.kind === 'kitchen' || (room.kind === 'living' && room.name.includes('주방'))) {
-    const y = room.y + room.d - 65
-    strokes.push(...sinkAt(room.x + 40, y, 0))
-    strokes.push(...cooktopAt(room.x + 140, y, 0))
-    strokes.push(...fridgeAt(room.x + room.w - 70, room.y + 20, 0))
     strokes.push(...shaftAt(room.x + room.w - 52, room.y + room.d - 52, 40, 40, 'AD'))
   }
   if (room.kind === 'utility') {
     strokes.push(...drainAt(room.x + room.w / 2, room.y + 30))
   }
+  const kitchen = room.kind === 'kitchen' || room.name.includes('주방')
   for (const item of placed) {
     const x = room.x + item.x
     const y = room.y + item.y
     if (item.type === 'toilet') strokes.push(...toiletAt(x, y, item.rotation))
-    if (item.type === 'sink') strokes.push(...lavatoryAt(x, y, item.rotation))
+    if (item.type === 'sink') strokes.push(...(kitchen ? sinkAt(x, y, item.rotation) : lavatoryAt(x, y, item.rotation)))
     if (item.type === 'shower' || item.type === 'bathtub') strokes.push(...showerAt(x, y, item.rotation))
   }
   return strokes
@@ -681,26 +678,6 @@ function sinkAt(x: number, y: number, _rot: number): CadStroke[] {
     poly('A-FIXT', box(x + 8, y + 10, 32, 32, 0)),
     poly('A-FIXT', box(x + 48, y + 10, 32, 32, 0)),
     { layer: 'A-ANNO-TEXT', kind: 'text', x: toCadScale(x + 45), y: toCadScale(y + 6), content: 'SINK', textHeight: 110, rotation: 0 },
-  ]
-}
-
-function cooktopAt(x: number, y: number, _rot: number): CadStroke[] {
-  const p = box(x, y, 60, 55, 0)
-  const c = { x: toCadScale(x + 30), y: toCadScale(y + 28) }
-  return [
-    poly('A-FIXT', p),
-    { layer: 'A-FIXT', kind: 'circle', center: { x: c.x - 90, y: c.y + 70 }, radius: 55 },
-    { layer: 'A-FIXT', kind: 'circle', center: { x: c.x + 90, y: c.y + 70 }, radius: 55 },
-    { layer: 'A-FIXT', kind: 'circle', center: { x: c.x - 90, y: c.y - 70 }, radius: 55 },
-    { layer: 'A-FIXT', kind: 'circle', center: { x: c.x + 90, y: c.y - 70 }, radius: 55 },
-    { layer: 'A-ANNO-TEXT', kind: 'text', x: c.x, y: toCadScale(y + 6), content: 'COOK', textHeight: 110, rotation: 0 },
-  ]
-}
-
-function fridgeAt(x: number, y: number, _rot: number): CadStroke[] {
-  return [
-    poly('A-FURN', box(x, y, 60, 65, 0)),
-    { layer: 'A-ANNO-TEXT', kind: 'text', x: toCadScale(x + 30), y: toCadScale(y + 10), content: 'REF', textHeight: 110, rotation: 0 },
   ]
 }
 

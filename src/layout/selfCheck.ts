@@ -4,7 +4,7 @@ import { buildLayouts, sceneForChoice } from './roomLayouts.ts'
 import { generateAll, solve, validate } from './generate.ts'
 import { measureRoom } from './dimensions.ts'
 import { DwgReader } from '@node-projects/acad-ts'
-import { buildSectionDocument, cadFileName, defaultSectionCut, dimSumMm, extractSectionSlice, exportSceneData, invertScreenY, planSectionCuts, serializeForCad, toCadCoordinates, toCadCoordinatesFromScreen, toCadScale, writeDwg, writeDxf } from './cad/index.ts'
+import { buildPlanSectionSet, buildSectionDocument, cadFileName, defaultSectionCut, dimSumMm, extractSectionSlice, exportSceneData, invertScreenY, planSectionCuts, serializeForCad, toCadCoordinates, toCadCoordinatesFromScreen, toCadScale, writeDwg, writeDxf } from './cad/index.ts'
 import { lightsFromOpenings, minutesOfDay, parseSunClock, sunAtMinutes, sunBands, sunPosition, windowFacesSun } from './sunlight.ts'
 import { setEdgeLength } from './shapeEdit.ts'
 import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, DEFAULT_PROGRAM, doorSwingPoints, generateUnitPlans, livingCorridorPair, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openLivingCorridorWalls, openSharedWall, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, sharedSpan, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
@@ -418,6 +418,30 @@ assert(unitCad.walls.length > 0 && unitCad.texts.some((item) => item.kind === 's
 assert(unitCad.walls.some((wall) => wall.kind === 'partition'), '비내력벽')
 assert(unitCad.fixtures.some((item) => item.content === 'PD' || item.content === 'AD' || item.layer === 'A-SHAFT'), 'PD/AD')
 assert(unitCad.fixtures.some((item) => item.layer === 'A-FIXT'), '위생기구')
+assert(unitCad.furniture.length === 0, '입력 없는 평면은 가구 없음')
+assert(!unitCad.fixtures.some((item) => ['REF', 'COOK', 'SINK', 'WC', 'LAV', 'SH', 'UR'].includes(item.content ?? '')), '자동 가구·위생기구 없음')
+const furnishedPlan = generateUnitPlans(DEFAULT_PROGRAM).plans[0]!
+const furnishedRoom = furnishedPlan.rooms.find((room) => room.kind === 'bedroom')
+if (!furnishedRoom) throw new Error('가구 검증용 침실')
+const furnishedCad = serializeForCad({
+  kind: 'unit',
+  plan: furnishedPlan,
+  furnitureByRoom: {
+    [furnishedRoom.id]: [{
+      id: 'bed-user',
+      type: 'bed',
+      x: 40,
+      y: 40,
+      w: 160,
+      d: 200,
+      h: 45,
+      rotation: 0,
+      nominalWidth: 160,
+      nominalDepth: 200,
+    }],
+  },
+})
+assert(furnishedCad.furniture.some((item) => item.name === '침대'), '입력한 가구는 평면도에 남김')
 assert(unitCad.hatches.some((hatch) => hatch.pattern === 'NET') || unitCad.hatches.some((hatch) => hatch.pattern === 'SOLID'), '해치 패턴')
 assert(!unitCad.texts.some((item) => item.kind === 'number' || /^[0-9]{3}$/.test(item.content)), '실번호 없음')
 assert(unitCad.texts.some((item) => item.content.includes('FL -30')) || unitCad.texts.some((item) => item.content.includes('FL -50')), '단차 레벨')
@@ -480,4 +504,32 @@ const sectionVport = [...(sectionRead.vPorts ?? [])][0]
 assert(sectionEntities > 40, '단면 DWG 모형공간 객체')
 assert(sectionRead.header?.showModelSpace === true, '단면 DWG는 모형 공간에서 열림')
 assert(!!sectionVport && sectionVport.viewHeight > 1000, '단면 DWG 화면이 단면 전체를 봄')
+const setCad = buildPlanSectionSet(sectionSource, sectionCuts, undefined, '시안')
+assert(setCad.texts.some((item) => item.content.includes('① 평면도')), '평단면도 평면도 표제')
+assert(setCad.texts.some((item) => item.content.includes('A-A')), '평단면도 가로 단면')
+assert(setCad.texts.some((item) => item.content.includes('B-B')), '평단면도 세로 단면')
+assert(setCad.doors.length >= unitCad.doors.length, '평단면도에 평면 문')
+assert(setCad.hatches.some((hatch) => hatch.pattern === 'ANSI31'), '평단면도에 단면 해치')
+const setXs = setCad.texts.map((item) => item.x)
+assert(Math.max(...setXs) - Math.min(...setXs) > 20000, '평단면도 시트가 떨어져 있음')
+const setDwg = writeDwg(setCad)
+const setBytes = new Uint8Array(setDwg.byteLength)
+setBytes.set(setDwg)
+const setRead = DwgReader.readFromStream(setBytes.buffer)
+let setEntities = 0
+for (const _entity of setRead.modelSpace?.entities ?? []) setEntities += 1
+assert(setEntities > entityCount && setEntities > sectionEntities, '평단면도 DWG에 평면과 단면이 함께 있음')
+assert(setRead.header?.showModelSpace === true, '평단면도 DWG는 모형 공간에서 열림')
+const extraH = { id: 'cut-C', mark: 'C', axis: 'h' as const, at: sectionCut.at + 80, look: 1 as const }
+const extraV = { id: 'cut-D', mark: 'D', axis: 'v' as const, at: (verticalCut?.at ?? 0) + 80, look: 1 as const }
+const manyCad = buildPlanSectionSet(sectionSource, [...sectionCuts, extraH, extraV], undefined, '시안')
+assert(manyCad.texts.some((item) => item.content.includes('C-C')), '여러 가로 단면도')
+assert(manyCad.texts.filter((item) => /단면도/.test(item.content)).length >= 3, '평면과 단면 여러 장')
+const figureOf = (way: string) => manyCad.texts.filter((item) => /^[①②③④⑤⑥⑦⑧⑨⑩]/.test(item.content) && item.content.includes(way) && item.content.includes('단면도'))
+const hTitles = figureOf('가로')
+const vTitles = figureOf('세로')
+assert(hTitles.length >= 2 && vTitles.length >= 2, '가로·세로 단면이 각각 여러 장')
+assert(Math.abs(hTitles[0]!.y - hTitles[1]!.y) < 800, '가로 단면도는 같은 줄')
+assert(Math.abs(vTitles[0]!.y - vTitles[1]!.y) < 800, '세로 단면도는 같은 줄')
+assert(Math.abs(hTitles[0]!.y - vTitles[0]!.y) > 2000, '가로와 세로 단면도는 다른 줄')
 console.log('selfCheck ok')

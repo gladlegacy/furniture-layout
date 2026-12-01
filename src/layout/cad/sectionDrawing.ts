@@ -28,6 +28,7 @@ export function buildSectionDocument(
   cut: SectionCut,
   spec: SectionSpec = DEFAULT_SECTION_SPEC,
   title?: string,
+  sheetExtra?: { drawingNo?: string; project?: string },
 ): CadDocument {
   const used = { ...DEFAULT_SECTION_SPEC, ...spec }
   const slice = extractSectionSlice(source, cut)
@@ -54,7 +55,7 @@ export function buildSectionDocument(
     minY: levels.found - 2800,
     maxX: slice.along1 + 3200,
     maxY: levels.parapet + 2800,
-  }, title?.trim() || `① ${sectionLabel(cut)} 단면도`, { drawingNo: 'A-201', project: '건축 단면도' })
+  }, title?.trim() || `① ${sectionLabel(cut)} 단면도`, { drawingNo: 'A-201', project: '건축 단면도', ...sheetExtra })
   return {
     unit: 'mm',
     origin: 'bottom-left',

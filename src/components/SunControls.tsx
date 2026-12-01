@@ -68,6 +68,7 @@ export function SunControls({ sun, onChange }: { sun: SunTime; onChange: (sun: S
   return (
     <span className="sun-dir" role="group" aria-label="채광 시각">
       <span className="sun-dir-label">채광</span>
+      <span className="sun-dir-when">
       <label className="sun-field">
         날짜
         <input
@@ -95,6 +96,7 @@ export function SunControls({ sun, onChange }: { sun: SunTime; onChange: (sun: S
           <span className="sun-scrub-fill" style={{ width: `${(minutes / (DAY - 1)) * 100}%` }} />
           <span className="sun-scrub-thumb" style={{ left: `${(minutes / (DAY - 1)) * 100}%` }} />
         </span>
+      </span>
       </span>
       <input
         className="sun-clock"

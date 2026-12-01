@@ -33,31 +33,7 @@ export function coreDetails(rooms: { name: string; kind: string; x: number; y: n
 }
 
 export function toiletModule(room: { x: number; y: number; w: number; d: number }, index: number): { strokes: CadStroke[]; hatches: CadHatch[] } {
-  const strokes: CadStroke[] = []
-  const hatches: CadHatch[] = [tileHatch(room, `tile-${index}`)]
-  const stallW = Math.min(90, Math.max(70, room.w * 0.38))
-  const stallD = Math.min(150, room.d - 50)
-  if (room.w >= 150 && room.d >= 160) {
-    strokes.push(closed('A-FIXT', box(room.x + 8, room.y + 8, stallW, stallD)))
-    strokes.push(closed('A-FIXT', box(room.x + 10, room.y + 12, 40, 70)))
-    strokes.push({ layer: 'A-FIXT', kind: 'circle', center: toCadCoordinates({ x: room.x + 30, y: room.y + 55 }), radius: 150 })
-    strokes.push(label(room.x + stallW / 2, room.y + 18, 'WC'))
-    if (room.w > stallW + 90) {
-      strokes.push(closed('A-FIXT', box(room.x + stallW + 16, room.y + 8, 50, 40)))
-      strokes.push({ layer: 'A-FIXT', kind: 'circle', center: toCadCoordinates({ x: room.x + stallW + 41, y: room.y + 28 }), radius: 90 })
-      strokes.push(label(room.x + stallW + 41, room.y + 12, 'LAV'))
-    }
-    if (room.d > 200) {
-      strokes.push(closed('A-FIXT', box(room.x + room.w - 100, room.y + room.d - 100, 90, 90)))
-      strokes.push(label(room.x + room.w - 55, room.y + room.d - 88, 'SH'))
-    }
-    if (room.w > 240) {
-      strokes.push(closed('A-FIXT', box(room.x + stallW + 80, room.y + 8, 36, 28)))
-      strokes.push({ layer: 'A-FIXT', kind: 'circle', center: toCadCoordinates({ x: room.x + stallW + 98, y: room.y + 22 }), radius: 70 })
-      strokes.push(label(room.x + stallW + 98, room.y + 40, 'UR'))
-    }
-  }
-  return { strokes, hatches }
+  return { strokes: [], hatches: [tileHatch(room, `tile-${index}`)] }
 }
 
 export function elevatorShaft(room: { x: number; y: number; w: number; d: number }): CadStroke[] {

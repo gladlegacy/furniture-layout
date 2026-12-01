@@ -13,6 +13,7 @@ export function InventoryPanel({
   onRename,
   savedName = '',
   onExportCad,
+  exportLabel = 'DWG',
 }: {
   entries: InventoryEntry[]
   layouts?: { id: string; label: string; detail: string; note: string; selected: boolean }[]
@@ -24,6 +25,7 @@ export function InventoryPanel({
   onRename: (id: string, name: string) => void
   savedName?: string
   onExportCad?: (name: string) => void
+  exportLabel?: string
 }) {
   const [name, setName] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
@@ -80,7 +82,7 @@ export function InventoryPanel({
         </button>
         {onExportCad && (
           <button type="button" onClick={() => onExportCad(name.trim() || savedName)}>
-            DWG
+            {exportLabel}
           </button>
         )}
       </div>

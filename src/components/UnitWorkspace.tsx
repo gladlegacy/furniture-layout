@@ -32,10 +32,9 @@ import { nextWindowSize } from '../layout/pictureWindow.ts'
 import type { RoomFocus, RoomFurnishing } from '../layout/roomLayouts.ts'
 import type { Placed, Scene, Wall } from '../types.ts'
 import { uid } from '../types.ts'
-import { cadFileName, downloadDwg, exportSectionDxf } from '../layout/cad/download.ts'
-import { buildSectionDocument } from '../layout/cad/sectionDrawing.ts'
-import { planSectionCuts } from '../layout/cad/extractSection.ts'
-import { DEFAULT_SECTION_SPEC, sectionAxisLabel, sectionLabel, type SectionCut, type SectionSpec } from '../layout/cad/sectionTypes.ts'
+import { cadFileName, downloadPlanSectionSet } from '../layout/cad/download.ts'
+import { MAX_CUTS_PER_AXIS, nextCutAt, nextCutMark, planSectionCuts } from '../layout/cad/extractSection.ts'
+import { DEFAULT_SECTION_SPEC, type SectionCut, type SectionSpec } from '../layout/cad/sectionTypes.ts'
 import { InventoryPanel } from './InventoryPanel.tsx'
 import { useHistory } from './useHistory.ts'
 import { UnitPlan2D } from './UnitPlan2D.tsx'
@@ -85,7 +84,6 @@ export function UnitWorkspace({
   const [walkRoomId, setWalkRoomId] = useState<string | null>(null)
   const [sunWay, setSunWay] = useState<SunTime>(DEFAULT_SUN)
   const [planName, setPlanName] = useState('')
-  const [view, setView] = useState<'plan' | 'section'>('plan')
   const [cuts, setCuts] = useState<SectionCut[]>([])
   const [activeCutId, setActiveCutId] = useState<string | null>(null)
   const [cutTool, setCutTool] = useState(false)
@@ -290,10 +288,6 @@ export function UnitWorkspace({
   }, [active?.id])
 
   const activeCut = cuts.find((cut) => cut.id === activeCutId) ?? cuts[0] ?? null
-  const sectionDoc = useMemo(() => {
-    if (!cadSource || !activeCut) return null
-    return buildSectionDocument(cadSource, activeCut, sectionSpec, `${planName || active?.label || '평면'} ${sectionLabel(activeCut)} 단면도`)
-  }, [active?.label, activeCut, cadSource, planName, sectionSpec])
 
   const openSelected = () => {
     if (!selected || selected.kind === 'corridor') return
@@ -376,7 +370,6 @@ export function UnitWorkspace({
                 setCuts(pair)
                 setActiveCutId(pair[0]!.id)
                 setCutTool(false)
-                setView('section')
               }}
             >
               이 배치 단면도
@@ -387,6 +380,7 @@ export function UnitWorkspace({
           dense
           entries={saved}
           savedName={planName}
+          exportLabel="평단면도 DWG"
           onSave={(name) => {
             if (!active) return
             const count = saved.length + 1
@@ -418,72 +412,18 @@ export function UnitWorkspace({
           }}
           onDelete={(id) => onEntries(entries.filter((entry) => entry.id !== id))}
           onExportCad={(name) => {
-            if (!active) return
+            if (!active || !cadSource) return
             const title = name || planName || active.label
-            void downloadDwg(
-              { kind: 'unit', name: title, plan: active, furnitureByRoom: placedByRoom },
-              cadFileName(title, 'unit'),
+            void downloadPlanSectionSet(
+              cadSource,
+              cuts,
+              sectionSpec,
+              cadFileName(`${title} 평단면도`, 'unit'),
             )
           }}
         />
         {(result.message || notice) && <p className="problem">{result.message || notice}</p>}
         {active && (
-          <div className="view-switch" role="tablist" aria-label="도면 보기">
-            <button type="button" role="tab" aria-selected={view === 'plan'} className={view === 'plan' ? 'on' : undefined} onClick={() => setView('plan')}>
-              평면도 뷰
-            </button>
-            {cuts.map((cut) => (
-              <button
-                key={cut.id}
-                type="button"
-                role="tab"
-                aria-selected={view === 'section' && activeCutId === cut.id}
-                className={view === 'section' && activeCutId === cut.id ? 'on' : undefined}
-                onClick={() => {
-                  setActiveCutId(cut.id)
-                  setView('section')
-                }}
-              >
-                {sectionAxisLabel(cut)} 단면도 {sectionLabel(cut)}
-              </button>
-            ))}
-            {cuts.length === 0 && (
-              <button type="button" role="tab" aria-selected={view === 'section'} className={view === 'section' ? 'on' : undefined} onClick={() => setView('section')}>
-                단면도 뷰
-              </button>
-            )}
-          </div>
-        )}
-        {active && view === 'section' && cadSource && activeCut && sectionDoc && (
-          <div className="views section-only">
-            <SectionView2D
-              document={sectionDoc}
-              cut={activeCut}
-              spec={sectionSpec}
-              plan={active}
-              cuts={cuts}
-              onSelectCut={setActiveCutId}
-              onMoveCut={(at) => {
-                const box = planBounds(active.rooms)
-                setCuts((current) => current.map((cut) => {
-                  if (cut.id !== activeCut.id) return cut
-                  const max = cut.axis === 'h' ? box.depth : box.width
-                  return { ...cut, at: Math.max(0, Math.min(max, Math.round(at))) }
-                }))
-              }}
-              onSpec={setSectionSpec}
-              onExport={() => {
-                void exportSectionDxf(
-                  cadSource,
-                  activeCut,
-                  sectionSpec,
-                  cadFileName(`${planName || active.label} ${sectionLabel(activeCut)} 단면도`, 'section'),
-                )
-              }}
-            />
-          </div>
-        )}
-        {active && view === 'plan' && (
           <div className="views">
             <UnitScene3D
               plan={active}
@@ -638,33 +578,31 @@ export function UnitWorkspace({
               cutTool={cutTool}
               onToggleCutTool={() => setCutTool((value) => !value)}
               onMakeSection={() => {
-                const pair = planSectionCuts(active)
-                setCuts(pair)
-                setActiveCutId(pair[0]!.id)
+                if (cuts.length === 0) {
+                  const pair = planSectionCuts(active)
+                  setCuts(pair)
+                  setActiveCutId(pair[0]!.id)
+                }
                 setCutTool(false)
-                setView('section')
-              }}
-              onSelectCut={setActiveCutId}
-              onToggleLook={(id) => setCuts((current) => current.map((cut) => (cut.id === id ? { ...cut, look: cut.look >= 0 ? -1 : 1 } : cut)))}
-              onMoveCut={(id, at) => {
-                const box = planBounds(active.rooms)
-                setCuts((current) => current.map((cut) => {
-                  if (cut.id !== id) return cut
-                  const max = cut.axis === 'h' ? box.depth : box.width
-                  return { ...cut, at: Math.max(0, Math.min(max, Math.round(at))) }
-                }))
               }}
               onPlaceCut={(next) => {
-                const mark = next.axis === 'h' ? 'A' : 'B'
-                const id = `cut-${mark}`
+                const mark = nextCutMark(cuts, next.axis)
+                if (!mark) {
+                  setNotice(`같은 방향 절단은 ${MAX_CUTS_PER_AXIS}개까지입니다.`)
+                  return
+                }
                 const box = planBounds(active.rooms)
                 const max = next.axis === 'h' ? box.depth : box.width
-                const placed: SectionCut = { ...next, id, mark, at: Math.max(0, Math.min(max, Math.round(next.at))) }
-                setCuts((current) => {
-                  const rest = current.filter((cut) => cut.mark !== mark)
-                  return rest.length ? [...rest, placed] : planSectionCuts(active).map((cut) => (cut.mark === mark ? placed : cut))
-                })
-                setActiveCutId(id)
+                const placed: SectionCut = {
+                  ...next,
+                  id: `cut-${mark}`,
+                  mark,
+                  at: Math.max(0, Math.min(max, Math.round(next.at))),
+                }
+                setCuts([...cuts, placed])
+                setActiveCutId(placed.id)
+                setCutTool(false)
+                setNotice(null)
               }}
               onOpening={(roomId, kind, opening, slot = 0) => {
                 if (kind === 'window') {
@@ -686,9 +624,55 @@ export function UnitWorkspace({
                 patchRoom(roomId, (room) => patchDoor(room, opening))
               }}
             />
+            {cadSource && activeCut && (
+              <SectionView2D
+                cut={activeCut}
+                spec={sectionSpec}
+                plan={active}
+                cuts={cuts}
+                onSelectCut={setActiveCutId}
+                onMoveCut={(id, at) => {
+                  const box = planBounds(active.rooms)
+                  setCuts((current) => current.map((item) => {
+                    if (item.id !== id) return item
+                    const max = item.axis === 'h' ? box.depth : box.width
+                    return { ...item, at: Math.max(0, Math.min(max, Math.round(at))) }
+                  }))
+                }}
+                onAddCut={(axis, at) => {
+                  const mark = nextCutMark(cuts, axis)
+                  if (!mark) {
+                    setNotice(`같은 방향 절단은 ${MAX_CUTS_PER_AXIS}개까지입니다.`)
+                    return
+                  }
+                  const box = planBounds(active.rooms)
+                  const max = axis === 'h' ? box.depth : box.width
+                  const placedAt = at == null ? nextCutAt(active, cuts, axis) : Math.max(0, Math.min(max, Math.round(at)))
+                  const placed: SectionCut = { id: `cut-${mark}`, mark, axis, at: placedAt, look: 1 }
+                  setCuts((current) => [...current, placed])
+                  setActiveCutId(placed.id)
+                  setNotice(null)
+                }}
+                onRemoveCut={(id) => {
+                  if (cuts.length <= 1) return
+                  const next = cuts.filter((item) => item.id !== id)
+                  setCuts(next)
+                  if (activeCutId === id) setActiveCutId(next[0]?.id ?? null)
+                }}
+                onSpec={setSectionSpec}
+                onExport={() => {
+                  void downloadPlanSectionSet(
+                    cadSource,
+                    cuts,
+                    sectionSpec,
+                    cadFileName(`${planName || active.label} 평단면도`, 'section'),
+                  )
+                }}
+              />
+            )}
           </div>
         )}
-        <p className="hint">칸을 끌어 옮기고, 우클릭으로 문·창문·공간을 고칩니다. 치수를 클릭하면 길이를 입력합니다. 가로 A-A'와 세로 B-B' 단면도를 고를 수 있습니다. 절단선을 드래그하거나 작은 평면을 클릭하면 잘리는 위치가 바뀝니다.</p>
+        <p className="hint">칸을 끌어 옮기고, 우클릭으로 문·창문·공간을 고칩니다. 치수를 클릭하면 길이를 입력합니다. 평면도 위에 커서를 두고 H는 가로 절단, V는 세로 절단입니다.</p>
       </main>
     </div>
   )
