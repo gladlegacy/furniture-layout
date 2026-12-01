@@ -40,7 +40,7 @@ const FILL: Record<UnitRoomKind, string> = {
 }
 
 type OpeningKind = 'door' | 'window'
-type NodeEnd = 'start' | 'end'
+type NodeEnd = 'start' | 'end' | 'slide'
 
 type Drag = {
   room: UnitRoom
@@ -48,6 +48,10 @@ type Drag = {
   end: NodeEnd
   opening: UnitOpening
   slot: number
+  grab: number
+  clientX: number
+  clientY: number
+  moved: boolean
 }
 
 type RoomDrag = {
@@ -163,6 +167,7 @@ export function UnitPlan2D({
   const roomDragRef = useRef<RoomDrag | null>(null)
   const resizeRef = useRef<ResizeDrag | null>(null)
   const cutStartRef = useRef<{ x: number; y: number } | null>(null)
+  const skipOpeningClick = useRef(false)
   const overPlanRef = useRef(false)
   const hoverCmRef = useRef<{ x: number; y: number } | null>(null)
   const [roomDrag, setRoomDrag] = useState<RoomDrag | null>(null)
@@ -233,6 +238,7 @@ export function UnitPlan2D({
     if (!onPlaceCut) return
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+      if (dragRef.current || resizeRef.current || roomDragRef.current || cutStartRef.current) return
       const target = event.target
       if (target instanceof HTMLElement && (target.closest('input, textarea, select') || target.isContentEditable)) return
       const axis = event.code === 'KeyH' || event.key.toLowerCase() === 'h'
@@ -277,6 +283,9 @@ export function UnitPlan2D({
   const currentCut = cuts.find((cut) => cut.id === activeCutId) ?? cuts[0] ?? null
 
   const beginCut = (event: ReactPointerEvent) => {
+    if (dragRef.current) return false
+    const target = event.target
+    if (target instanceof Element && target.closest('.opening-node, .plan-opening')) return false
     if (!cutTool || event.button !== 0) return false
     const svg = svgRef.current
     if (!svg) return false
@@ -313,6 +322,9 @@ export function UnitPlan2D({
   }
 
   const beginRoomDrag = (event: ReactPointerEvent, room: UnitRoom) => {
+    if (dragRef.current) return
+    const target = event.target
+    if (target instanceof Element && target.closest('.opening-node, .plan-opening')) return
     if (cutTool) {
       beginCut(event)
       return
@@ -416,6 +428,18 @@ export function UnitPlan2D({
   useEffect(() => {
     const move = (event: PointerEvent) => {
       const svg = svgRef.current
+      const drag = dragRef.current
+      if (drag && svg) {
+        const point = clientToCm(svg, event.clientX, event.clientY, padLeft, padTop, scale, depth)
+        if (!point) return
+        if (!drag.moved && Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < 4) return
+        dragRef.current = { ...drag, moved: true }
+        skipOpeningClick.current = true
+        const hit = wallForDrag(drag.room, drag.opening.wall, point.x, point.y)
+        const minWidth = drag.kind === 'door' ? 70 : 80
+        onOpening(drag.room.id, drag.kind, moveNode(drag.opening, drag.end, hit.wall, hit.t, hit.span, minWidth, drag.grab), drag.slot)
+        return
+      }
       if (cutStartRef.current && cutTool && onPlaceCut && svg) {
         const point = clientToCm(svg, event.clientX, event.clientY, padLeft, padTop, scale, depth)
         if (point) onPlaceCut(cutFromPointer(cutStartRef.current, point))
@@ -449,15 +473,14 @@ export function UnitPlan2D({
         setRoomDrag(placed)
         return
       }
-      const drag = dragRef.current
-      if (!drag || !svg) return
-      const point = clientToCm(svg, event.clientX, event.clientY, padLeft, padTop, scale, depth)
-      if (!point) return
-      const hit = closestWall(drag.room, point.x, point.y)
-      const minWidth = drag.kind === 'door' ? 70 : 80
-      onOpening(drag.room.id, drag.kind, moveNode(drag.opening, drag.end, hit.wall, hit.t, hit.span, minWidth), drag.slot)
     }
     const up = (event: PointerEvent) => {
+      const opening = dragRef.current
+      dragRef.current = null
+      if (opening?.moved) {
+        skipOpeningClick.current = true
+        window.setTimeout(() => { skipOpeningClick.current = false }, 0)
+      }
       const resizing = resizeRef.current
       resizeRef.current = null
       setResize(null)
@@ -473,7 +496,7 @@ export function UnitPlan2D({
         const spot = moving.valid || distance >= 40 ? settleRoom(plan.rooms, moving.id, moving.x, moving.y) : null
         if (spot && (spot.x !== moving.originX || spot.y !== moving.originY)) onMoveRoom?.(moving.id, spot.x, spot.y)
       }
-      dragRef.current = null
+      if (opening) return
       if (cutStartRef.current) finishCut(event)
     }
     window.addEventListener('pointermove', move)
@@ -488,8 +511,30 @@ export function UnitPlan2D({
     if (event.button !== 0) return
     event.preventDefault()
     event.stopPropagation()
+    if (event.currentTarget instanceof Element) {
+      try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* svg */ }
+    }
+    cutStartRef.current = null
+    roomDragRef.current = null
+    resizeRef.current = null
+    setRoomDrag(null)
+    setResize(null)
+    skipOpeningClick.current = false
     onSelect(room)
-    dragRef.current = { room, kind, end, opening, slot }
+    const svg = svgRef.current
+    const point = svg ? clientToCm(svg, event.clientX, event.clientY, padLeft, padTop, scale, depth) : null
+    const along = point ? alongWall(room, opening.wall, point.x, point.y).t : opening.offset
+    dragRef.current = {
+      room,
+      kind,
+      end,
+      opening,
+      slot,
+      grab: end === 'slide' ? along - opening.offset : 0,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      moved: false,
+    }
   }
 
   return (
@@ -544,7 +589,7 @@ export function UnitPlan2D({
             onPointerLeave={() => setHoverId((current) => (current === room.id ? null : current))}
             onPointerDown={(event) => {
               const target = event.target
-              if (!(target instanceof Element) || target.closest('.plan-name-input, .room-resize, .room-size, .piece-label')) return
+              if (!(target instanceof Element) || target.closest('.plan-name-input, .room-resize, .room-size, .piece-label, .opening-node, .plan-opening')) return
               beginRoomDrag(event, room)
             }}
           >
@@ -697,6 +742,10 @@ export function UnitPlan2D({
                 X={X}
                 Y={Y}
                 onFlip={index === 0 ? () => {
+                  if (skipOpeningClick.current) {
+                    skipOpeningClick.current = false
+                    return
+                  }
                   onSelect(room)
                   onDoorSwing?.(room.id, 'hinge')
                 } : undefined}
@@ -711,6 +760,7 @@ export function UnitPlan2D({
                   setDoorMenu({ roomId: room.id, index, ...menuPoint(event) })
                 }}
                 onNode={(event, end) => startDrag(event, room, 'door', end, door, index)}
+                onSlide={(event) => startDrag(event, room, 'door', 'slide', door, index)}
               />
             ))}
             {room.window && (
@@ -722,6 +772,7 @@ export function UnitPlan2D({
                 X={X}
                 Y={Y}
                 onNode={(event, end) => startDrag(event, room, 'window', end, room.window!)}
+                onSlide={(event) => startDrag(event, room, 'window', 'slide', room.window!)}
                 onWindowMenu={(event) => {
                   event.preventDefault()
                   event.stopPropagation()
@@ -954,6 +1005,7 @@ function OpeningShape({
   X,
   Y,
   onNode,
+  onSlide,
   onFlip,
   onWindowMenu,
   onDoorMenu,
@@ -964,7 +1016,8 @@ function OpeningShape({
   zoom: number
   X: (value: number) => number
   Y: (value: number) => number
-  onNode: (event: ReactPointerEvent, end: NodeEnd) => void
+  onNode: (event: ReactPointerEvent, end: Exclude<NodeEnd, 'slide'>) => void
+  onSlide?: (event: ReactPointerEvent) => void
   onFlip?: () => void
   onWindowMenu?: (event: ReactMouseEvent<SVGElement>) => void
   onDoorMenu?: (event: ReactMouseEvent<SVGElement>) => void
@@ -983,8 +1036,14 @@ function OpeningShape({
     roomDoors(room).filter((door) => door.wall === opening.wall),
   )
   const stroke = kind === 'window' || !swing ? (
-    <g onContextMenu={onWindowMenu}>
-      <title>{full ? '통창입니다. 우클릭하면 일반 창으로 바꾸거나 없앱니다.' : '우클릭하면 통창으로 바꾸거나 없앱니다.'}</title>
+    <g
+      onContextMenu={onWindowMenu}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return
+        onSlide?.(event)
+      }}
+    >
+      <title>{full ? '통창입니다. 우클릭하면 일반 창으로 바꾸거나 없앱니다. 끝을 끌면 폭이 바뀝니다.' : '우클릭하면 통창으로 바꾸거나 없앱니다. 끝을 끌면 폭이 바뀝니다.'}</title>
       <line x1={X(x)} y1={Y(y)} x2={X(x2)} y2={Y(y2)} stroke="transparent" strokeWidth={22} />
       <WindowStroke a={{ x, y }} b={{ x: x2, y: y2 }} X={X} Y={Y} full={full} />
     </g>
@@ -992,8 +1051,7 @@ function OpeningShape({
         <g
           onPointerDown={(event) => {
             if (event.button !== 0) return
-            event.preventDefault()
-            event.stopPropagation()
+            onSlide?.(event)
           }}
           onClick={(event) => {
             event.stopPropagation()
@@ -1001,16 +1059,16 @@ function OpeningShape({
           }}
           onContextMenu={onDoorMenu}
         >
-          <title>클릭하면 경첩이 반대쪽으로 바뀝니다. 우클릭하면 이 문을 없앱니다.</title>
+          <title>끝을 끌면 폭이 바뀝니다. 클릭하면 경첩이 반대쪽으로 바뀝니다. 우클릭하면 이 문을 없앱니다.</title>
           <line x1={X(swing.hinge.x)} y1={Y(swing.hinge.y)} x2={X(swing.open.x)} y2={Y(swing.open.y)} stroke="transparent" strokeWidth={14} />
           <DoorSwing hinge={swing.hinge} closed={swing.closed} open={swing.open} X={X} Y={Y} />
         </g>
       )
   return (
-    <g onContextMenu={onDoorMenu}>
+    <g className="plan-opening" onContextMenu={onDoorMenu}>
       {stroke}
-      <OpeningNode cx={X(x)} cy={Y(y)} kind={kind} zoom={zoom} label={kind === 'door' ? '문 시작' : '창문 시작'} onPointerDown={(event) => onNode(event, 'start')} />
-      <OpeningNode cx={X(x2)} cy={Y(y2)} kind={kind} zoom={zoom} label={kind === 'door' ? '문 끝' : '창문 끝'} onPointerDown={(event) => onNode(event, 'end')} />
+      <OpeningNode cx={X(x)} cy={Y(y)} kind={kind} zoom={zoom} along={horizontal ? 'h' : 'v'} label={kind === 'door' ? '문 시작' : '창문 시작'} onPointerDown={(event) => onNode(event, 'start')} />
+      <OpeningNode cx={X(x2)} cy={Y(y2)} kind={kind} zoom={zoom} along={horizontal ? 'h' : 'v'} label={kind === 'door' ? '문 끝' : '창문 끝'} onPointerDown={(event) => onNode(event, 'end')} />
     </g>
   )
 }
@@ -1224,6 +1282,7 @@ function OpeningNode({
   cy,
   kind,
   zoom,
+  along,
   label,
   onPointerDown,
 }: {
@@ -1231,21 +1290,22 @@ function OpeningNode({
   cy: number
   kind: OpeningKind
   zoom: number
+  along: 'h' | 'v'
   label: string
   onPointerDown: (event: ReactPointerEvent) => void
 }) {
-  const radius = 4.5 / zoom
+  const radius = 5 / zoom
   return (
-    <circle
+    <g
       className={kind === 'window' ? 'opening-node window' : 'opening-node'}
-      cx={cx}
-      cy={cy}
-      r={radius}
-      strokeWidth={1.15 / zoom}
+      style={{ cursor: along === 'h' ? 'ew-resize' : 'ns-resize' }}
       onPointerDown={onPointerDown}
     >
-      <title>{label}. 끌어서 위치와 폭을 바꿉니다.</title>
-    </circle>
+      <circle cx={cx} cy={cy} r={14 / zoom} fill="transparent" stroke="none" />
+      <circle cx={cx} cy={cy} r={radius} strokeWidth={1.15 / zoom}>
+        <title>{label}. 끌어서 폭을 바꿉니다.</title>
+      </circle>
+    </g>
   )
 }
 
@@ -1431,18 +1491,38 @@ function Sunlight({
   )
 }
 
-function closestWall(room: UnitRoom, x: number, y: number): { wall: Wall; t: number; span: number } {
-  const sides = [
-    { wall: 'south' as const, dist: Math.abs(y - room.y), t: x - room.x, span: room.w },
-    { wall: 'north' as const, dist: Math.abs(y - (room.y + room.d)), t: x - room.x, span: room.w },
-    { wall: 'west' as const, dist: Math.abs(x - room.x), t: y - room.y, span: room.d },
-    { wall: 'east' as const, dist: Math.abs(x - (room.x + room.w)), t: y - room.y, span: room.d },
-  ].sort((a, b) => a.dist - b.dist)
-  const best = sides[0]!
-  return { wall: best.wall, t: Math.max(0, Math.min(best.span, best.t)), span: best.span }
+function alongWall(room: UnitRoom, wall: Wall, x: number, y: number): { wall: Wall; t: number; span: number; dist: number } {
+  const span = wall === 'north' || wall === 'south' ? room.w : room.d
+  const t = wall === 'north' || wall === 'south' ? x - room.x : y - room.y
+  const dist = wall === 'south'
+    ? Math.abs(y - room.y)
+    : wall === 'north'
+      ? Math.abs(y - (room.y + room.d))
+      : wall === 'west'
+        ? Math.abs(x - room.x)
+        : Math.abs(x - (room.x + room.w))
+  return { wall, t: Math.max(0, Math.min(span, t)), span, dist }
 }
 
-function moveNode(opening: UnitOpening, end: NodeEnd, wall: Wall, t: number, span: number, minWidth: number): UnitOpening {
+function closestWall(room: UnitRoom, x: number, y: number): { wall: Wall; t: number; span: number; dist: number } {
+  const sides = (['south', 'north', 'west', 'east'] as const).map((wall) => alongWall(room, wall, x, y))
+  return sides.sort((a, b) => a.dist - b.dist)[0]!
+}
+
+function wallForDrag(room: UnitRoom, origin: Wall, x: number, y: number): { wall: Wall; t: number; span: number } {
+  const current = alongWall(room, origin, x, y)
+  const closest = closestWall(room, x, y)
+  if (closest.wall === origin) return current
+  if (closest.dist < 16 && current.dist - closest.dist > 40) return closest
+  return current
+}
+
+function moveNode(opening: UnitOpening, end: NodeEnd, wall: Wall, t: number, span: number, minWidth: number, grab = 0): UnitOpening {
+  if (end === 'slide') {
+    const width = Math.min(opening.width, Math.max(minWidth, span - 4))
+    const offset = Math.max(0, Math.min(span - width, t - grab))
+    return { ...opening, wall: opening.wall, offset, width }
+  }
   const width = Math.min(opening.width, Math.max(minWidth, span - 4))
   if (opening.wall !== wall) {
     if (end === 'end') {
