@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { DoubleSide, Euler, NoToneMapping, Plane, Raycaster, Shape, Vector2, Vector3, type Object3D, type OrthographicCamera } from 'three'
+import { OrbitControls } from '@react-three/drei'
+import { DoubleSide, NoToneMapping, Plane, Raycaster, Shape, Vector2, Vector3, type Object3D, type OrthographicCamera } from 'three'
 import type { Opening, Placed, Room } from '../types.ts'
 import { isInside } from '../layout/geometry.ts'
 import { boundsOf, getEdge, nearestEdgePoint, pointInPolygon, signedArea } from '../layout/polygon.ts'
@@ -121,6 +122,7 @@ export function RoomScene3D({ room, openings, placed, resetKey, onReset, sunWay,
         ) : (
           <Canvas orthographic shadows gl={{ antialias: true, toneMapping: NoToneMapping }} dpr={[1, 1.75]}>
             {world}
+            <OrbitControls makeDefault enabled={!held} enablePan={false} enableDamping dampingFactor={0.12} minPolarAngle={0.18} maxPolarAngle={Math.PI / 2.05} />
             <OverviewPointer room={room} placed={placed} onWalk={beginWalk} onMove={onMoveFurniture} onHeld={setHeld} />
             <CameraRig room={room} resetKey={resetKey} />
           </Canvas>
@@ -159,6 +161,10 @@ function Floor({ room }: { room: Room }) {
 function CameraRig({ room, resetKey }: { room: Room; resetKey: number }) {
   const camera = useThree((state) => state.camera) as OrthographicCamera
   const size = useThree((state) => state.size)
+  const controls = useThree((state) => state.controls) as {
+    target: { set: (x: number, y: number, z: number) => void }
+    update: () => void
+  } | null
   const box = boundsOf(room.outline)
 
   useLayoutEffect(() => {
@@ -175,9 +181,13 @@ function CameraRig({ room, resetKey }: { room: Room; resetKey: number }) {
       camera.zoom = Math.min(size.width, size.height) / (span * 1.72)
       camera.updateProjectionMatrix()
       camera.lookAt(cx, cy, cz)
+      if (controls) {
+        controls.target.set(cx, cy, cz)
+        controls.update()
+      }
     })
     return () => cancelAnimationFrame(frame)
-  }, [box.depth, box.maxX, box.maxY, box.minX, box.minY, box.width, camera, resetKey, room.height, size.height, size.width])
+  }, [box.depth, box.maxX, box.maxY, box.minX, box.minY, box.width, camera, controls, resetKey, room.height, size.height, size.width])
 
   return null
 }
@@ -336,25 +346,26 @@ function OverviewPointer({
   const camera = useThree((state) => state.camera)
   const gl = useThree((state) => state.gl)
   const scene = useThree((state) => state.scene)
+  const controls = useThree((state) => state.controls) as { enabled: boolean } | null
   const onWalkRef = useRef(onWalk)
   const onMoveRef = useRef(onMove)
   const onHeldRef = useRef(onHeld)
   const roomRef = useRef(room)
   const placedRef = useRef(placed)
+  const controlsRef = useRef(controls)
   onWalkRef.current = onWalk
   onMoveRef.current = onMove
   onHeldRef.current = onHeld
   roomRef.current = room
   placedRef.current = placed
+  controlsRef.current = controls
 
   useEffect(() => {
     const el = gl.domElement
-    const euler = new Euler(0, 0, 0, 'YXZ')
     const ndc = new Vector2()
     const raycaster = new Raycaster()
     const plane = new Plane(new Vector3(0, 1, 0), 0)
     const hit = new Vector3()
-    let look: { x: number; y: number } | null = null
     let hold: { id: string; grabX: number; grabY: number; x: number; y: number; originX: number; originY: number } | null = null
 
     const enter = () => {
@@ -383,58 +394,42 @@ function OverviewPointer({
       const id = pickId(event)
       const item = id ? placedRef.current.find((piece) => piece.id === id) : undefined
       const spot = item ? floorCm(event, camera, el, ndc, raycaster, plane, hit) : null
-      if (item && spot) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        hold = {
-          id: item.id,
-          grabX: spot.x - item.x,
-          grabY: spot.y - item.y,
-          x: item.x,
-          y: item.y,
-          originX: item.x,
-          originY: item.y,
-        }
-        look = null
-        onHeldRef.current({ id: item.id, x: item.x, y: item.y })
-        el.style.cursor = 'grabbing'
-        el.setPointerCapture(event.pointerId)
-        return
+      if (!item || !spot) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      hold = {
+        id: item.id,
+        grabX: spot.x - item.x,
+        grabY: spot.y - item.y,
+        x: item.x,
+        y: item.y,
+        originX: item.x,
+        originY: item.y,
       }
-      euler.setFromQuaternion(camera.quaternion, 'YXZ')
-      look = { x: event.clientX, y: event.clientY }
+      if (controlsRef.current) controlsRef.current.enabled = false
+      onHeldRef.current({ id: item.id, x: item.x, y: item.y })
+      el.style.cursor = 'grabbing'
       el.setPointerCapture(event.pointerId)
     }
     const move = (event: PointerEvent) => {
-      if (hold) {
-        const item = placedRef.current.find((piece) => piece.id === hold!.id)
-        const spot = floorCm(event, camera, el, ndc, raycaster, plane, hit)
-        if (!item || !spot) return
-        const next = { ...item, x: Math.round(spot.x - hold.grabX), y: Math.round(spot.y - hold.grabY) }
-        if (!isInside(next, roomRef.current)) return
-        hold.x = next.x
-        hold.y = next.y
-        onHeldRef.current({ id: hold.id, x: next.x, y: next.y })
-        return
-      }
-      if (!look) {
+      if (!hold) {
         el.style.cursor = pickId(event) ? 'grab' : ''
         return
       }
-      const dx = event.clientX - look.x
-      const dy = event.clientY - look.y
-      look.x = event.clientX
-      look.y = event.clientY
-      euler.y += dx * 0.005
-      euler.x = Math.max(-1.35, Math.min(1.35, euler.x + dy * 0.005))
-      euler.z = 0
-      camera.quaternion.setFromEuler(euler)
+      const item = placedRef.current.find((piece) => piece.id === hold!.id)
+      const spot = floorCm(event, camera, el, ndc, raycaster, plane, hit)
+      if (!item || !spot) return
+      const next = { ...item, x: Math.round(spot.x - hold.grabX), y: Math.round(spot.y - hold.grabY) }
+      if (!isInside(next, roomRef.current)) return
+      hold.x = next.x
+      hold.y = next.y
+      onHeldRef.current({ id: hold.id, x: next.x, y: next.y })
     }
     const end = (event: PointerEvent) => {
       if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId)
+      if (controlsRef.current) controlsRef.current.enabled = true
       const drop = hold
       hold = null
-      look = null
       el.style.cursor = ''
       onHeldRef.current(null)
       if (drop && (drop.x !== drop.originX || drop.y !== drop.originY)) onMoveRef.current?.(drop.id, drop.x, drop.y)
@@ -442,14 +437,9 @@ function OverviewPointer({
     const cancelHold = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !hold) return
       hold = null
-      look = null
+      if (controlsRef.current) controlsRef.current.enabled = true
       el.style.cursor = ''
       onHeldRef.current(null)
-    }
-    const wheel = (event: WheelEvent) => {
-      event.preventDefault()
-      camera.zoom = Math.max(4, Math.min(400, camera.zoom * (event.deltaY > 0 ? 0.92 : 1.08)))
-      camera.updateProjectionMatrix()
     }
     const menu = (event: Event) => {
       event.preventDefault()
@@ -459,16 +449,15 @@ function OverviewPointer({
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', end)
     el.addEventListener('pointercancel', end)
-    el.addEventListener('wheel', wheel, { passive: false })
     el.addEventListener('contextmenu', menu)
     window.addEventListener('keydown', cancelHold)
     return () => {
       el.style.cursor = ''
+      if (controlsRef.current) controlsRef.current.enabled = true
       el.removeEventListener('pointerdown', down, true)
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', end)
       el.removeEventListener('pointercancel', end)
-      el.removeEventListener('wheel', wheel)
       el.removeEventListener('contextmenu', menu)
       window.removeEventListener('keydown', cancelHold)
     }
