@@ -530,16 +530,16 @@ function EdgeDimension({
     nx = -nx
     ny = -ny
   }
-  const mx = (ax + bx) / 2 + nx * 16
-  const my = (ay + by) / 2 + ny * 16
+  const mx = (ax + bx) / 2 + nx * 24
+  const my = (ay + by) / 2 + ny * 24
   let deg = (Math.atan2(dy, dx) * 180) / Math.PI
   if (deg > 90) deg -= 180
   else if (deg < -90) deg += 180
   return (
     <g>
-      <line x1={ax + nx * 11} y1={ay + ny * 11} x2={bx + nx * 11} y2={by + ny * 11} className="dim-line" />
-      <line x1={ax} y1={ay} x2={ax + nx * 14} y2={ay + ny * 14} className="dim-line" />
-      <line x1={bx} y1={by} x2={bx + nx * 14} y2={by + ny * 14} className="dim-line" />
+      <line x1={ax + nx * 18} y1={ay + ny * 18} x2={bx + nx * 18} y2={by + ny * 18} className="dim-line" />
+      <line x1={ax + nx * 8} y1={ay + ny * 8} x2={ax + nx * 22} y2={ay + ny * 22} className="dim-line" />
+      <line x1={bx + nx * 8} y1={by + ny * 8} x2={bx + nx * 22} y2={by + ny * 22} className="dim-line" />
       {edge.diagonal ? (
         <text x={mx} y={my} textAnchor="middle" dominantBaseline="middle" className="dim" transform={`rotate(${deg} ${mx} ${my})`}>
           {formatMm(edge.length)}
@@ -649,13 +649,13 @@ function OverallDimensions({
   const right = X(box.maxX)
   const bottom = Y(box.minY)
   const top = Y(box.maxY)
-  const dimY = bottom + 40
-  const dimX = left - 40
+  const dimY = bottom + 56
+  const dimX = left - 56
   const midY = (top + bottom) / 2
   return (
     <g>
-      <line x1={left} y1={bottom} x2={left} y2={dimY} className="dim-line" />
-      <line x1={right} y1={bottom} x2={right} y2={dimY} className="dim-line" />
+      <line x1={left} y1={bottom + 12} x2={left} y2={dimY} className="dim-line" />
+      <line x1={right} y1={bottom + 12} x2={right} y2={dimY} className="dim-line" />
       <line x1={left} y1={dimY} x2={right} y2={dimY} className="dim-line" />
       <DimValue
         x={(left + right) / 2}
@@ -668,8 +668,8 @@ function OverallDimensions({
         onEdit={() => onEdit('width')}
         onCommit={onWidth}
       />
-      <line x1={left} y1={top} x2={dimX} y2={top} className="dim-line" />
-      <line x1={left} y1={bottom} x2={dimX} y2={bottom} className="dim-line" />
+      <line x1={left - 12} y1={top} x2={dimX} y2={top} className="dim-line" />
+      <line x1={left - 12} y1={bottom} x2={dimX} y2={bottom} className="dim-line" />
       <line x1={dimX} y1={top} x2={dimX} y2={bottom} className="dim-line" />
       <DimValue
         x={dimX}

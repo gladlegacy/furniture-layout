@@ -53,7 +53,7 @@ export const CAD_PRESET = {
   glassGap: 18,
   hatch: { pattern: 'SOLID' as const, angle: 45, spacing: 50 },
   tile: 300,
-  dim: { tier1: 1200, tier2: 2400, tier3: 3600, textHeight: 160, tick: 90, bubble: 360, gridOverrun: 5200, exo: 100, textLift: 140 },
+  dim: { tier1: 1800, tier2: 3000, tier3: 4200, textHeight: 160, tick: 90, bubble: 360, gridOverrun: 5600, exo: 400, textLift: 140 },
   jamb: 120,
   text: { room: 280, sub: 180, tag: 160, title: 320 },
 }

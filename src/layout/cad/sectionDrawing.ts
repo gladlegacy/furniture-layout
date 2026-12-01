@@ -3,6 +3,8 @@ import { MM_PER_APP_UNIT } from './coordinates.ts'
 import { extractSectionSlice } from './extractSection.ts'
 import { DEFAULT_SECTION_SPEC, roofLevelOf, sectionLabel, type SectionCut, type SectionHit, type SectionSlice, type SectionSpec } from './sectionTypes.ts'
 import { buildTitleBlock } from './titleBlock.ts'
+import { boundsOf } from '../polygon.ts'
+import { planBounds } from '../unitPlan.ts'
 import type { CadDocument, CadHatch, CadSource, CadStroke, CadText, CadWall } from './types.ts'
 import type { CadDimension } from './types.ts'
 import type { CadPoint } from './coordinates.ts'
@@ -50,10 +52,11 @@ export function buildSectionDocument(
   drawLevelMarks(acc, slice, used, levels, face)
   drawLeaders(acc, slice, used, levels, face)
   drawGridBubbles(acc, slice, levels, face)
+  const keyBox = drawKeyMap(acc, source, cut, { x: slice.along0, y: levels.found - 3200 })
   const sheet = buildTitleBlock({
-    minX: slice.along0 - 4200,
-    minY: levels.found - 2800,
-    maxX: slice.along1 + 3200,
+    minX: Math.min(slice.along0 - 4200, keyBox.minX - 400),
+    minY: Math.min(levels.found - 2800, keyBox.minY - 400),
+    maxX: Math.max(slice.along1 + 3200, keyBox.maxX + 400),
     maxY: levels.parapet + 2800,
   }, title?.trim() || `① ${sectionLabel(cut)} 단면도`, { drawingNo: 'A-201', project: '건축 단면도', ...sheetExtra })
   return {
@@ -422,6 +425,118 @@ function drawGridBubbles(acc: Acc, slice: SectionSlice, levels: Levels, face: Re
     }
     acc.fixtures.push({ layer: 'A-GRID', kind: 'line', a: { x, y: levels.found - 520 }, b: { x, y: levels.parapet + 520 } })
   })
+}
+
+function drawKeyMap(
+  acc: Acc,
+  source: CadSource,
+  cut: SectionCut,
+  origin: { x: number; y: number },
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  const pad = 220
+  const titleH = 340
+  let minX = 0
+  let minY = 0
+  let width = 100
+  let depth = 100
+  const rooms: { x: number; y: number; w: number; d: number; name: string }[] = []
+  let outline: { x: number; y: number }[] | null = null
+  if (source.kind === 'unit') {
+    const box = planBounds(source.plan.rooms)
+    width = Math.max(1, box.width)
+    depth = Math.max(1, box.depth)
+    for (const room of source.plan.rooms) rooms.push({ x: room.x, y: room.y, w: room.w, d: room.d, name: room.name })
+  } else {
+    const box = boundsOf(source.scene.room.outline)
+    minX = box.minX
+    minY = box.minY
+    width = Math.max(1, box.width)
+    depth = Math.max(1, box.depth)
+    outline = source.scene.room.outline
+  }
+  const inner = 2600
+  const scale = Math.min(inner / width, inner / depth)
+  const usedW = width * scale
+  const usedH = depth * scale
+  const frameW = usedW + pad * 2
+  const frameH = usedH + pad * 2 + titleH
+  const ox = origin.x + pad
+  const oy = origin.y + pad
+  const sx = (x: number) => ox + (x - minX) * scale
+  const sy = (y: number) => oy + (y - minY) * scale
+  acc.fixtures.push({
+    layer: 'A-ANNO-TTLB',
+    kind: 'polyline',
+    closed: true,
+    points: boxPts(origin.x, origin.y, frameW, frameH),
+  })
+  acc.fixtures.push({
+    layer: 'A-ANNO-TTLB',
+    kind: 'line',
+    a: { x: origin.x, y: origin.y + frameH - titleH },
+    b: { x: origin.x + frameW, y: origin.y + frameH - titleH },
+  })
+  acc.texts.push(label('keymap-title', origin.x + 80, origin.y + frameH - 240, '키맵', 180))
+  acc.texts.push(label('keymap-cut', origin.x + 720, origin.y + frameH - 240, sectionLabel(cut), 180))
+  if (outline) {
+    acc.fixtures.push({
+      layer: 'A-WALL-PART',
+      kind: 'polyline',
+      closed: true,
+      points: outline.map((point) => ({ x: sx(point.x), y: sy(point.y) })),
+    })
+  } else {
+    for (const room of rooms) {
+      acc.fixtures.push({
+        layer: 'A-WALL-PART',
+        kind: 'polyline',
+        closed: true,
+        points: boxPts(sx(room.x), sy(room.y), room.w * scale, room.d * scale),
+      })
+      if (room.w * scale > 420 && room.d * scale > 220) {
+        acc.texts.push(label(`keymap-${room.name}-${Math.round(room.x)}`, sx(room.x + room.w / 2) - 80, sy(room.y + room.d / 2) - 40, room.name, 90))
+      }
+    }
+  }
+  const look = cut.look >= 0 ? 1 : -1
+  if (cut.axis === 'h') {
+    const y = sy(cut.at)
+    const x0 = sx(minX)
+    const x1 = sx(minX + width)
+    acc.fixtures.push({ layer: 'A-SECT-STR', kind: 'line', a: { x: x0, y }, b: { x: x1, y } })
+    acc.texts.push(label('keymap-mark-a', x0 - 160, y + 40, cut.mark, 160))
+    acc.texts.push(label('keymap-mark-b', x1 + 40, y + 40, `${cut.mark}'`, 160))
+    const mx = (x0 + x1) / 2
+    acc.fixtures.push({
+      layer: 'A-SECT-STR',
+      kind: 'polyline',
+      closed: true,
+      points: [
+        { x: mx, y: y + look * 160 },
+        { x: mx - 70, y: y + look * 40 },
+        { x: mx + 70, y: y + look * 40 },
+      ],
+    })
+  } else {
+    const x = sx(cut.at)
+    const y0 = sy(minY)
+    const y1 = sy(minY + depth)
+    acc.fixtures.push({ layer: 'A-SECT-STR', kind: 'line', a: { x, y: y0 }, b: { x, y: y1 } })
+    acc.texts.push(label('keymap-mark-a', x - 40, y0 - 80, cut.mark, 160))
+    acc.texts.push(label('keymap-mark-b', x - 40, y1 + 40, `${cut.mark}'`, 160))
+    const my = (y0 + y1) / 2
+    acc.fixtures.push({
+      layer: 'A-SECT-STR',
+      kind: 'polyline',
+      closed: true,
+      points: [
+        { x: x + look * 160, y: my },
+        { x: x + look * 40, y: my - 70 },
+        { x: x + look * 40, y: my + 70 },
+      ],
+    })
+  }
+  return { minX: origin.x, minY: origin.y, maxX: origin.x + frameW, maxY: origin.y + frameH }
 }
 
 function addConc(acc: Acc, x: number, y: number, w: number, h: number, id: string): void {

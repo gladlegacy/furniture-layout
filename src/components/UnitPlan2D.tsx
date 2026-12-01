@@ -179,10 +179,10 @@ export function UnitPlan2D({
   const [windowMenu, setWindowMenu] = useState<{ roomId: string; left: number; top: number } | null>(null)
   const [doorMenu, setDoorMenu] = useState<{ roomId: string; index: number; left: number; top: number } | null>(null)
   const [blankMenu, setBlankMenu] = useState<{ x: number; y: number; left: number; top: number } | null>(null)
-  const padLeft = 128
+  const padLeft = 152
   const padRight = 28
   const padTop = 72
-  const padBottom = 148
+  const padBottom = 172
   const maxW = 760
   const maxH = 560
   const shown = plan.rooms.map((room) => {
@@ -1119,8 +1119,8 @@ function WallDimensions({
   }
   return (
     <g className="opening-dim" pointerEvents="none">
-      <SegmentChain axis="x" edit={edit} onEdit={setEdit} onCommit={commit} horizontal from={xs} toSvg={X} face={south} chain={48} overall={92} />
-      <SegmentChain axis="y" edit={edit} onEdit={setEdit} onCommit={commit} horizontal={false} from={ys} toSvg={Y} face={west} chain={-52} overall={-96} />
+      <SegmentChain axis="x" edit={edit} onEdit={setEdit} onCommit={commit} horizontal from={xs} toSvg={X} face={south} chain={70} overall={118} />
+      <SegmentChain axis="y" edit={edit} onEdit={setEdit} onCommit={commit} horizontal={false} from={ys} toSvg={Y} face={west} chain={-74} overall={-122} />
     </g>
   )
 }
@@ -1223,13 +1223,14 @@ function DimSpan({
   const end = Math.max(a, b)
   const mid = (start + end) / 2
   const tick = 3.5
+  const gap = Math.sign(at - face) * 14
   const label = formatMm(mm)
   const title = '클릭해서 mm로 입력합니다.'
   if (horizontal) {
     return (
       <g>
-        <line x1={start} y1={face} x2={start} y2={at + Math.sign(at - face) * 5} />
-        <line x1={end} y1={face} x2={end} y2={at + Math.sign(at - face) * 5} />
+        <line x1={start} y1={face + gap} x2={start} y2={at + Math.sign(at - face) * 5} />
+        <line x1={end} y1={face + gap} x2={end} y2={at + Math.sign(at - face) * 5} />
         <line x1={start} y1={at} x2={end} y2={at} />
         <line x1={start - tick} y1={at + tick} x2={start + tick} y2={at - tick} />
         <line x1={end - tick} y1={at + tick} x2={end + tick} y2={at - tick} />
@@ -1239,8 +1240,8 @@ function DimSpan({
   }
   return (
     <g>
-      <line x1={face} y1={start} x2={at + Math.sign(at - face) * 5} y2={start} />
-      <line x1={face} y1={end} x2={at + Math.sign(at - face) * 5} y2={end} />
+      <line x1={face + gap} y1={start} x2={at + Math.sign(at - face) * 5} y2={start} />
+      <line x1={face + gap} y1={end} x2={at + Math.sign(at - face) * 5} y2={end} />
       <line x1={at} y1={start} x2={at} y2={end} />
       <line x1={at - tick} y1={start + tick} x2={at + tick} y2={start - tick} />
       <line x1={at - tick} y1={end + tick} x2={at + tick} y2={end - tick} />
