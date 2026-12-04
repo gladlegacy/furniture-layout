@@ -14,6 +14,8 @@ export function InventoryPanel({
   savedName = '',
   onExportCad,
   exportLabel = 'DWG',
+  onExportEntry,
+  exportEntryLabel = '평단면도',
 }: {
   entries: InventoryEntry[]
   layouts?: { id: string; label: string; detail: string; note: string; selected: boolean }[]
@@ -26,6 +28,8 @@ export function InventoryPanel({
   savedName?: string
   onExportCad?: (name: string) => void
   exportLabel?: string
+  onExportEntry?: (entry: InventoryEntry) => void
+  exportEntryLabel?: string
 }) {
   const [name, setName] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
@@ -114,6 +118,11 @@ export function InventoryPanel({
             }}
           />
           <button type="button" className="text-button" onClick={() => onLoad(entry)}>열기</button>
+          {onExportEntry && (
+            <button type="button" className="text-button" onClick={() => onExportEntry(entry)}>
+              {exportEntryLabel}
+            </button>
+          )}
           <button type="button" className="text-button" onClick={() => onDelete(entry.id)}>삭제</button>
         </article>
       ))}

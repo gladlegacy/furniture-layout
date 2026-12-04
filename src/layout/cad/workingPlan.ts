@@ -1,6 +1,6 @@
 import { FURNITURE_LABEL, type Opening, type Placed, type Point, type Scene } from '../../types.ts'
 import { boundsOf, getEdge, inwardNormal, pointAt, signedArea } from '../polygon.ts'
-import { doorSwingPoints, passageSpans, roomDoors, wallSegments, type UnitPlan, type UnitRoom } from '../unitPlan.ts'
+import { doorSwingPoints, passageSpans, roomDoors, roomWindows, wallSegments, type UnitPlan, type UnitRoom } from '../unitPlan.ts'
 import { cadAngleDeg, MM_PER_APP_UNIT, toCadCoordinates, toCadScale } from './coordinates.ts'
 import { CAD_PRESET, cadLayerOf, formatArchCm, presetLayers } from './preset.ts'
 import { buildGridAnnotation, columnMarks } from './grid.ts'
@@ -40,6 +40,7 @@ function buildScene(scene: Scene, placed: Placed[], title?: string): CadDocument
     bounds,
     rooms,
     title?.trim() || '가구 배치 평면도',
+    false,
   )
 }
 
@@ -83,24 +84,23 @@ function buildUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>, ti
         open: swing.open,
       })
     })
-    if (room.window) {
-      const along = midpoint(doorSwingPoints(room, room.window).hinge, doorSwingPoints(room, room.window).closed)
-      const key = `win:${Math.round(along.x)}:${Math.round(along.y)}:${Math.round(room.window.width)}`
-      if (!seen.has(key)) {
-        seen.add(key)
-        const swing = doorSwingPoints(room, room.window)
-        openings.push({
-          kind: 'window',
-          tag: `W${windowN++}`,
-          width: room.window.width,
-          rotation: wallRotation(room.window.wall),
-          hingeSide: 'start',
-          swing: 'in',
-          hinge: swing.hinge,
-          closed: swing.closed,
-          open: swing.open,
-        })
-      }
+    for (const window of roomWindows(room)) {
+      const along = midpoint(doorSwingPoints(room, window).hinge, doorSwingPoints(room, window).closed)
+      const key = `win:${Math.round(along.x)}:${Math.round(along.y)}:${Math.round(window.width)}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const swing = doorSwingPoints(room, window)
+      openings.push({
+        kind: 'window',
+        tag: `W${windowN++}`,
+        width: window.width,
+        rotation: wallRotation(window.wall),
+        hingeSide: 'start',
+        swing: 'in',
+        hinge: swing.hinge,
+        closed: swing.closed,
+        open: swing.open,
+      })
     }
     const local = furnitureByRoom[room.id] ?? []
     local.forEach((item, index) => {
@@ -108,7 +108,21 @@ function buildUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>, ti
       const world = { ...item, x: room.x + item.x, y: room.y + item.y }
       furniture.push(furnitureOf(world, `${room.id}-${item.id || index}`))
     })
-    labels.push({ name: room.name, kind: room.kind, x: room.x, y: room.y, w: room.w, d: room.d, wet: room.kind === 'bathroom' || room.kind === 'utility' || room.name.includes('발코니') })
+    labels.push({
+      name: room.name,
+      kind: room.kind,
+      x: room.x,
+      y: room.y,
+      w: room.w,
+      d: room.d,
+      wet:
+        room.kind === 'bathroom' ||
+        room.kind === 'utility' ||
+        room.kind === 'balcony' ||
+        room.kind === 'refuge' ||
+        room.name.includes('발코니') ||
+        room.name.includes('대피'),
+    })
     fixtures.push(...autoFixtures(room, local))
   })
 
@@ -137,12 +151,13 @@ function finish(
   bounds: { minX: number; minY: number; maxX: number; maxY: number },
   rooms: { name: string; kind?: string; x: number; y: number; w: number; d: number; wet: boolean }[],
   title: string,
+  decorateColumns = true,
 ): CadDocument {
   const placedDoors = clearOpenings(openings, segs, furniture, fixtures)
   const wallsMm = segs.map((seg) => thicken(seg, seg.kind === 'structure' ? CAD_PRESET.structureThickness : CAD_PRESET.partitionThickness, seg.kind))
   const cuts = placedDoors.map(openingCut)
   const cutWalls = wallsMm.flatMap((wall) => cutAabb(wall, cuts))
-  const columns = columnMarks(bounds)
+  const columns = decorateColumns ? columnMarks(bounds) : { hatches: [], strokes: [] }
   const bodies: WallBox[] = [
     ...cutWalls,
     ...columns.hatches.map((col) => ({ x: col.x, y: col.y, w: col.w, d: col.d, kind: 'structure' as const })),
@@ -431,7 +446,7 @@ function floorLevel(room: { name: string; kind?: string; wet?: boolean }): strin
   const title = `${room.kind ?? ''}${room.name}`
   if (title.includes('bathroom') || title.includes('화장실')) return 'FL -50'
   if (title.includes('entrance') || title.includes('현관')) return 'FL -30'
-  if (title.includes('발코니') || title.includes('balcony')) return 'FL -100'
+  if (title.includes('발코니') || title.includes('balcony') || title.includes('refuge') || title.includes('대피')) return 'FL -100'
   if (title.includes('corridor') || title.includes('복도') || title.includes('living') || title.includes('거실')) return 'FL ±0'
   if (room.wet) return 'FL -50'
   return null

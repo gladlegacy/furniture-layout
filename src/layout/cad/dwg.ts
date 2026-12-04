@@ -17,6 +17,7 @@ import {
   XYZ,
 } from '@node-projects/acad-ts'
 import type { CadPoint } from './coordinates.ts'
+import { boundsFrom, cleanRing, isUsefulLine } from './cleanGeometry.ts'
 import { CAD_LINETYPES, CAD_PRESET, presetLayers } from './preset.ts'
 import type { CadDimension, CadDocument, CadDoor, CadHatch, CadStroke, CadText, CadWall, CadWindow } from './types.ts'
 
@@ -77,6 +78,7 @@ export function writeDwg(document: CadDocument): Uint8Array {
   for (const door of document.doors) addDoor(ctx, door)
   for (const window of document.windows) addWindow(ctx, window)
   for (const item of document.furniture) {
+    if (item.width <= 0.5 || item.depth <= 0.5) continue
     addClosed(ctx, item.layer.name, orientedRect(item.x, item.y, item.width, item.depth, item.rotation))
   }
   for (const stroke of document.fixtures) addStroke(ctx, stroke)
@@ -142,8 +144,9 @@ function addWall(ctx: Ctx, wall: CadWall): void {
 }
 
 function addHatch(ctx: Ctx, hatch: CadHatch): void {
-  const xs = hatch.points.map((point) => point.x)
-  const ys = hatch.points.map((point) => point.y)
+  const outline = cleanRing(hatch.points)
+  const xs = outline.map((point) => point.x)
+  const ys = outline.map((point) => point.y)
   if (!xs.length || !ys.length) return
   const minX = Math.min(...xs)
   const maxX = Math.max(...xs)
@@ -250,20 +253,20 @@ function addStroke(ctx: Ctx, stroke: CadStroke): void {
     addClosed(ctx, stroke.layer, stroke.points, stroke.closed ?? false)
     return
   }
-  if (stroke.kind === 'text' && stroke.content) {
+  if (stroke.kind === 'text' && stroke.content?.trim()) {
     addText(ctx, stroke.layer, stroke.x ?? 0, stroke.y ?? 0, stroke.textHeight ?? 180, stroke.rotation ?? 0, stroke.content)
   }
 }
 
 function addClosed(ctx: Ctx, layer: string, points: CadPoint[], closed = true): void {
-  const clean = points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
+  const clean = cleanRing(points, closed)
   if (clean.length < 2) return
   const ring = closed ? [...clean, clean[0]!] : clean
   for (let i = 1; i < ring.length; i++) addLine(ctx, layer, ring[i - 1]!, ring[i]!)
 }
 
 function addLine(ctx: Ctx, layer: string, a: CadPoint, b: CadPoint): void {
-  if (Math.hypot(b.x - a.x, b.y - a.y) < 0.5) return
+  if (!isUsefulLine(a, b)) return
   if (layer === 'A-DOOR-SWING') {
     addDashedLine(ctx, layer, a, b)
     return
@@ -357,8 +360,8 @@ function addText(ctx: Ctx, layer: string, x: number, y: number, height: number, 
 }
 
 function boundsOf(document: CadDocument): Box {
-  const xs: number[] = [0]
-  const ys: number[] = [0]
+  const xs: number[] = []
+  const ys: number[] = []
   const add = (x?: number, y?: number) => {
     if (x != null && Number.isFinite(x)) xs.push(x)
     if (y != null && Number.isFinite(y)) ys.push(y)
@@ -383,18 +386,13 @@ function boundsOf(document: CadDocument): Box {
   }
   for (const hatch of document.hatches) hatch.points.forEach((point) => add(point.x, point.y))
   for (const stroke of document.fixtures) {
-    add(stroke.x, stroke.y)
+    if (stroke.kind === 'text') add(stroke.x, stroke.y)
     add(stroke.a?.x, stroke.a?.y)
     add(stroke.b?.x, stroke.b?.y)
     add(stroke.center?.x, stroke.center?.y)
     stroke.points?.forEach((point) => add(point.x, point.y))
   }
-  return {
-    minX: Math.min(...xs),
-    minY: Math.min(...ys),
-    maxX: Math.max(...xs),
-    maxY: Math.max(...ys),
-  }
+  return boundsFrom(xs, ys)
 }
 
 function clipDiag(minX: number, minY: number, maxX: number, maxY: number, sum: number): [CadPoint, CadPoint] | null {

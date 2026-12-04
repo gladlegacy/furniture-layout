@@ -5,6 +5,7 @@ import { planSectionCuts } from './extractSection.ts'
 import { DEFAULT_SECTION_SPEC, sectionLabel, type SectionCut, type SectionSpec } from './sectionTypes.ts'
 import type { CadDimension, CadDocument, CadDoor, CadFurniture, CadHatch, CadSource, CadStroke, CadText, CadWall, CadWindow } from './types.ts'
 import type { CadPoint } from './coordinates.ts'
+import { boundsFrom } from './cleanGeometry.ts'
 
 const SHEET_GAP = 12000
 
@@ -206,8 +207,8 @@ function move(point: CadPoint, dx: number, dy: number): CadPoint {
 }
 
 function boundsOf(document: CadDocument): Box {
-  const xs: number[] = [0]
-  const ys: number[] = [0]
+  const xs: number[] = []
+  const ys: number[] = []
   const add = (x?: number, y?: number) => {
     if (x != null && Number.isFinite(x)) xs.push(x)
     if (y != null && Number.isFinite(y)) ys.push(y)
@@ -232,16 +233,11 @@ function boundsOf(document: CadDocument): Box {
   }
   for (const hatch of document.hatches) hatch.points.forEach((point) => add(point.x, point.y))
   for (const stroke of document.fixtures) {
-    add(stroke.x, stroke.y)
+    if (stroke.kind === 'text') add(stroke.x, stroke.y)
     add(stroke.a?.x, stroke.a?.y)
     add(stroke.b?.x, stroke.b?.y)
     add(stroke.center?.x, stroke.center?.y)
     stroke.points?.forEach((point) => add(point.x, point.y))
   }
-  return {
-    minX: Math.min(...xs),
-    minY: Math.min(...ys),
-    maxX: Math.max(...xs),
-    maxY: Math.max(...ys),
-  }
+  return boundsFrom(xs, ys)
 }

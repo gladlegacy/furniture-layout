@@ -1,4 +1,5 @@
 import type { CadPoint } from './coordinates.ts'
+import { boundsFrom, cleanRing, isUsefulLine } from './cleanGeometry.ts'
 import { CAD_LINETYPES, CAD_PRESET, presetLayers } from './preset.ts'
 import type { CadDimension, CadDocument, CadDoor, CadHatch, CadStroke, CadText, CadWall, CadWindow, CadSource } from './types.ts'
 
@@ -32,7 +33,11 @@ export function writeDxf(document: CadDocument): string {
     ...document.hatches.flatMap((hatch) => hatchEntities(hatch, handles)),
     ...document.doors.flatMap((door) => doorEntities(door, handles)),
     ...document.windows.flatMap((window) => windowEntities(window, handles)),
-    ...document.furniture.flatMap((item) => closedLines(item.layer.name, orientedRect(item.x, item.y, item.width, item.depth, item.rotation), handles)),
+    ...document.furniture.flatMap((item) => (
+      item.width > 0.5 && item.depth > 0.5
+        ? closedLines(item.layer.name, orientedRect(item.x, item.y, item.width, item.depth, item.rotation), handles)
+        : []
+    )),
     ...document.fixtures.flatMap((stroke) => strokeEntities(stroke, handles)),
     ...document.texts.flatMap((text) => textEntities(text, handles)),
     ...document.dimensions.flatMap((dim) => dimensionEntities(dim, handles)),
@@ -440,8 +445,8 @@ function objects(dict: string, group: string): Pair[] {
 }
 
 function boundsOf(document: CadDocument): Box {
-  const xs: number[] = [0]
-  const ys: number[] = [0]
+  const xs: number[] = []
+  const ys: number[] = []
   const add = (x?: number, y?: number) => {
     if (x != null && Number.isFinite(x)) xs.push(x)
     if (y != null && Number.isFinite(y)) ys.push(y)
@@ -466,18 +471,13 @@ function boundsOf(document: CadDocument): Box {
   }
   for (const hatch of document.hatches) hatch.points.forEach((point) => add(point.x, point.y))
   for (const stroke of document.fixtures) {
-    add(stroke.x, stroke.y)
+    if (stroke.kind === 'text') add(stroke.x, stroke.y)
     add(stroke.a?.x, stroke.a?.y)
     add(stroke.b?.x, stroke.b?.y)
     add(stroke.center?.x, stroke.center?.y)
     stroke.points?.forEach((point) => add(point.x, point.y))
   }
-  return {
-    minX: Math.min(...xs),
-    minY: Math.min(...ys),
-    maxX: Math.max(...xs),
-    maxY: Math.max(...ys),
-  }
+  return boundsFrom(xs, ys)
 }
 
 function wallEntities(wall: CadWall, handles: Handles): Pair[] {
@@ -486,8 +486,9 @@ function wallEntities(wall: CadWall, handles: Handles): Pair[] {
 }
 
 function hatchEntities(hatch: CadHatch, handles: Handles): Pair[] {
-  const xs = hatch.points.map((point) => point.x)
-  const ys = hatch.points.map((point) => point.y)
+  const outline = cleanRing(hatch.points)
+  const xs = outline.map((point) => point.x)
+  const ys = outline.map((point) => point.y)
   if (!xs.length || !ys.length) return []
   const minX = Math.min(...xs)
   const maxX = Math.max(...xs)
@@ -603,23 +604,40 @@ function strokeEntities(stroke: CadStroke, handles: Handles): Pair[] {
     ]
   }
   if (stroke.kind === 'polyline' && stroke.points) return closedLines(stroke.layer, stroke.points, handles, stroke.closed ?? false)
-  if (stroke.kind === 'text' && stroke.content) {
+  if (stroke.kind === 'text' && stroke.content?.trim()) {
     return textEntity(stroke.layer, stroke.x ?? 0, stroke.y ?? 0, stroke.textHeight ?? 180, stroke.rotation ?? 0, stroke.content, handles)
   }
   return []
 }
 
 function closedLines(layer: string, points: CadPoint[], handles: Handles, closed = true): Pair[] {
-  const clean = points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
+  const clean = cleanRing(points, closed)
   if (clean.length < 2) return []
+  if (closed && clean.length >= 3) return lwPolyline(layer, clean, handles)
   const ring = closed ? [...clean, clean[0]!] : clean
   const out: Pair[] = []
   for (let i = 1; i < ring.length; i++) out.push(...line(layer, ring[i - 1]!, ring[i]!, handles))
   return out
 }
 
+function lwPolyline(layer: string, points: CadPoint[], handles: Handles): Pair[] {
+  return [
+    [0, 'LWPOLYLINE'],
+    [5, handles.next()],
+    [100, 'AcDbEntity'],
+    [8, layer],
+    [100, 'AcDbPolyline'],
+    [90, points.length],
+    [70, 1],
+    ...points.flatMap((point): Pair[] => [
+      [10, n(point.x)],
+      [20, n(point.y)],
+    ]),
+  ]
+}
+
 function line(layer: string, a: CadPoint, b: CadPoint, handles: Handles): Pair[] {
-  if (Math.hypot(b.x - a.x, b.y - a.y) < 0.5) return []
+  if (!isUsefulLine(a, b)) return []
   if (layer === 'A-DOOR-SWING') return dashedLine(layer, a, b, handles)
   return rawLine(layer, a, b, handles)
 }

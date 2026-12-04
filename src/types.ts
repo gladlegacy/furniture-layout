@@ -130,11 +130,24 @@ export const FURNITURE_OBJECT: Record<FurnitureType, string> = {
 }
 
 export const GOAL_LABEL: Record<GoalId, string> = {
-  sleep: '수면',
-  study: '공부',
-  living: '거실',
-  storage: '수납',
+  sleep: '수면 중심',
+  study: '공부/작업 중심',
+  living: '거실/휴식 중심',
+  storage: '수납 중심',
   open: '가장 넓은 공간',
+}
+
+export const GOAL_CRITERIA: Record<GoalId, string> = {
+  sleep:
+    '침대 머리맡 벽면 밀착(+700)을 우선하고, 창문과 겹치면 감점(-240)합니다. 문과의 거리로 동선을 벌리며(×0.9), 협탁은 침대 옆 16cm 이내(+560)에 둡니다. 여유 면적은 배치 후 가장 큰 빈 직사각형으로 계산합니다.',
+  study:
+    '책상을 창문에 가깝게 두고(기본 980, 거리×2.4 감점), 창과 같은 벽에 붙으면 +480입니다. 의자는 책상 앞 30cm(+320), 침대는 창문 반대편 벽(+420)과 거리(×0.45)를 봅니다.',
+  living:
+    '소파 등을 벽에 붙이고(+760) 테이블을 소파 앞에 둡니다(+520). 가구가 방 한가운데이면 중심도 감점(×80~380)해 가운데 동선을 남깁니다.',
+  storage:
+    '옷장·책장·서랍을 벽에 붙이면 +740, 수납끼리 붙으면 개당 +200입니다. 나머지 가구는 벽에 모아 여유 바닥을 한쪽으로 만듭니다.',
+  open:
+    '큰 가구부터 벽에 붙여, 가장 큰 빈 직사각형 면적(여유 공간 비율)이 최대가 되는 배치를 고릅니다. 개별 가중치 대신 개방 면적만 비교합니다.',
 }
 
 export const WALL_LABEL: Record<Wall, string> = {

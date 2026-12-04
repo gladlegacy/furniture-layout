@@ -14,6 +14,26 @@ export function StartScreen({ onChoose }: { onChoose: (mode: WorkMode) => void }
         <p className="start-lead">
           평면을 그리고, 가구를 놓고, 자른 자리에서 단면으로 확인합니다.
         </p>
+        <div className="start-briefs" aria-label="프로젝트 소개">
+          <article className="start-brief">
+            <strong>필요성</strong>
+            <p>
+              비전문가와 1인 가구가 가구를 옮기며 겪는 시행착오를 줄이고, 개방감(여유 면적)을 숫자로 검증할 수 있게 합니다.
+            </p>
+          </article>
+          <article className="start-brief">
+            <strong>타겟층</strong>
+            <p>
+              자취생, 1인 가구, 셀프 인테리어 입문자와, 초기 공간 기획이 필요한 건축·인테리어 전공자를 위한 도구입니다.
+            </p>
+          </article>
+          <article className="start-brief">
+            <strong>실용성</strong>
+            <p>
+              실제 치수 기반 자동 배치 추천, 직관적인 평면·단면 시각화, AutoCAD(DXF/DWG) 도면 즉시 추출로 실무와 이어집니다.
+            </p>
+          </article>
+        </div>
         <div className="start-choices">
           <button type="button" onClick={() => onChoose('furniture')}>
             <span className="start-choice-index">01</span>

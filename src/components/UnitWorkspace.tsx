@@ -290,7 +290,7 @@ export function UnitWorkspace({
   const activeCut = cuts.find((cut) => cut.id === activeCutId) ?? cuts[0] ?? null
 
   const openSelected = () => {
-    if (!selected || selected.kind === 'corridor') return
+    if (!selected || selected.kind === 'corridor' || selected.kind === 'balcony' || selected.kind === 'refuge') return
     onOpenRoom(sceneFromUnitRoom(selected), selected.kind, roomKey(selected.id))
   }
 
@@ -353,7 +353,7 @@ export function UnitWorkspace({
             <button
               type="button"
               className="primary"
-              disabled={!selected || selected.kind === 'corridor'}
+              disabled={!selected || selected.kind === 'corridor' || selected.kind === 'balcony' || selected.kind === 'refuge'}
               onClick={openSelected}
             >
               이 방으로 가구 배치
@@ -361,19 +361,29 @@ export function UnitWorkspace({
             <button type="button" onClick={() => onOpenRoom(sceneFromEnvelope(program.width, program.depth, program.entrance), 'general', null)}>
               집 크기로 가구 배치
             </button>
-            <button
-              type="button"
-              disabled={!active}
-              onClick={() => {
-                if (!active) return
-                const pair = planSectionCuts(active)
-                setCuts(pair)
-                setActiveCutId(pair[0]!.id)
-                setCutTool(false)
-              }}
-            >
-              이 배치 단면도
-            </button>
+            <div className="section-action">
+              <button
+                type="button"
+                disabled={!active}
+                title="선택한 절단선 기준 입면/단면 높이 확인"
+                onClick={() => {
+                  if (!active) return
+                  if (cuts.length === 0) {
+                    const pair = planSectionCuts(active)
+                    setCuts(pair)
+                    setActiveCutId(pair[0]!.id)
+                  }
+                  setCutTool(false)
+                  document.getElementById('unit-section-view')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                }}
+              >
+                배치 단면도
+                <abbr className="criteria-mark" title="선택한 절단선 기준 입면/단면 높이 확인" aria-label="배치 단면도 설명">
+                  ⓘ
+                </abbr>
+              </button>
+              <span>선택한 절단선 기준 입면/단면 높이 확인</span>
+            </div>
           </div>
         </div>
         <InventoryPanel
@@ -419,6 +429,20 @@ export function UnitWorkspace({
               cuts,
               sectionSpec,
               cadFileName(`${title} 평단면도`, 'unit'),
+            )
+          }}
+          onExportEntry={(entry) => {
+            if (entry.kind !== 'unit') return
+            const furnitureByRoom: Record<string, Placed[]> = {}
+            for (const room of entry.plan.rooms) {
+              const savedFurnish = furnishings[`${entry.plan.id}:${room.id}`]
+              if (savedFurnish) furnitureByRoom[room.id] = savedFurnish.placed
+            }
+            void downloadPlanSectionSet(
+              { kind: 'unit', name: entry.name, plan: entry.plan, furnitureByRoom },
+              planSectionCuts(entry.plan),
+              sectionSpec,
+              cadFileName(`${entry.name} 평단면도`, 'unit'),
             )
           }}
         />
@@ -471,7 +495,6 @@ export function UnitWorkspace({
               width={bounds.width}
               depth={bounds.depth}
               sunWay={sunWay}
-              onSunWay={setSunWay}
               onUndo={undoPlan}
               onRedo={redoPlan}
               canUndo={history.canUndo}
@@ -553,7 +576,7 @@ export function UnitWorkspace({
                 return { ...room, window: { ...room.window, ...nextWindowSize(room.window, span, 250, blocked) } }
               })}
               onFurnish={(room) => {
-                if (room.kind === 'corridor') return
+                if (room.kind === 'corridor' || room.kind === 'balcony' || room.kind === 'refuge') return
                 onOpenRoom(sceneFromUnitRoom(room), room.kind, roomKey(room.id))
               }}
               onSplit={(roomId) => {
@@ -577,14 +600,6 @@ export function UnitWorkspace({
               activeCutId={activeCutId}
               cutTool={cutTool}
               onToggleCutTool={() => setCutTool((value) => !value)}
-              onMakeSection={() => {
-                if (cuts.length === 0) {
-                  const pair = planSectionCuts(active)
-                  setCuts(pair)
-                  setActiveCutId(pair[0]!.id)
-                }
-                setCutTool(false)
-              }}
               onPlaceCut={(next) => {
                 const mark = nextCutMark(cuts, next.axis)
                 if (!mark) {
@@ -626,6 +641,7 @@ export function UnitWorkspace({
             />
             {cadSource && activeCut && (
               <SectionView2D
+                id="unit-section-view"
                 cut={activeCut}
                 spec={sectionSpec}
                 plan={active}

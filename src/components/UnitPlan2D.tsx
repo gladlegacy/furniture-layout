@@ -2,12 +2,11 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type P
 import { formatMm } from '../layout/dimensions.ts'
 import { furnitureQuad } from '../layout/geometry.ts'
 import { isPictureWindow } from '../layout/pictureWindow.ts'
-import { doorSwingPoints, joinMinSpan, livingCorridorPair, neighborOnSegment, neighborsAcrossDoor, passageSpans, roomBoxFits, roomDoors, roomFits, settleRoom, wallLinks, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom, type UnitRoomKind } from '../layout/unitPlan.ts'
+import { doorSwingPoints, joinMinSpan, livingCorridorPair, neighborOnSegment, neighborsAcrossDoor, passageSpans, roomBoxFits, roomDoors, roomFits, roomWindows, settleRoom, wallLinks, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom, type UnitRoomKind } from '../layout/unitPlan.ts'
 import type { FurnitureType, Placed, Wall } from '../types.ts'
 import { FURNITURE_LABEL } from '../types.ts'
 import { DEFAULT_SUN, sunAzimuth, sunBands, sunBearingLabel, type SunTime } from '../layout/sunlight.ts'
 import { DimValue, DoorSwing, WindowStroke } from './planMarks.tsx'
-import { SunControls } from './SunControls.tsx'
 import { usePlanZoom } from './usePlanZoom.ts'
 import type { SectionCut } from '../layout/cad/sectionTypes.ts'
 
@@ -37,6 +36,17 @@ const FILL: Record<UnitRoomKind, string> = {
   kitchen: '#ead7c2',
   utility: '#e4d8c6',
   dress: '#ddd4c6',
+  balcony: '#d7e4ee',
+  refuge: '#d9dce3',
+}
+
+const CUT_H = ['#c45c26', '#ea580c', '#b45309', '#9a3412']
+const CUT_V = ['#1d4ed8', '#2563eb', '#1e40af', '#4338ca']
+
+function cutMarkInk(item: SectionCut): string {
+  const seed = [...item.mark].reduce((sum, ch) => sum + ch.charCodeAt(0), 0)
+  const palette = item.axis === 'h' ? CUT_H : CUT_V
+  return palette[seed % palette.length]!
 }
 
 type OpeningKind = 'door' | 'window'
@@ -118,13 +128,11 @@ export function UnitPlan2D({
   onPictureWindow,
   furnitureByRoom,
   sunWay = DEFAULT_SUN,
-  onSunWay,
   cuts = [],
   activeCutId = null,
   cutTool = false,
   onPlaceCut,
   onToggleCutTool,
-  onMakeSection,
 }: {
   plan: UnitPlan
   width: number
@@ -155,13 +163,11 @@ export function UnitPlan2D({
   onPictureWindow?: (roomId: string) => void
   furnitureByRoom?: Record<string, Placed[]>
   sunWay?: SunTime
-  onSunWay?: (sun: SunTime) => void
   cuts?: SectionCut[]
   activeCutId?: string | null
   cutTool?: boolean
   onPlaceCut?: (cut: Omit<SectionCut, 'id'>) => void
   onToggleCutTool?: () => void
-  onMakeSection?: () => void
 }) {
   const dragRef = useRef<Drag | null>(null)
   const roomDragRef = useRef<RoomDrag | null>(null)
@@ -179,10 +185,10 @@ export function UnitPlan2D({
   const [windowMenu, setWindowMenu] = useState<{ roomId: string; left: number; top: number } | null>(null)
   const [doorMenu, setDoorMenu] = useState<{ roomId: string; index: number; left: number; top: number } | null>(null)
   const [blankMenu, setBlankMenu] = useState<{ x: number; y: number; left: number; top: number } | null>(null)
-  const padLeft = 152
+  const padLeft = 196
   const padRight = 28
-  const padTop = 72
-  const padBottom = 172
+  const padTop = 56
+  const padBottom = 196
   const maxW = 760
   const maxH = 560
   const shown = plan.rooms.map((room) => {
@@ -540,9 +546,8 @@ export function UnitPlan2D({
   return (
     <figure className="plan">
       <figcaption>
-        <span>배치 시안 · H 가로 절단 · V 세로 절단</span>
+        <span>배치 시안</span>
         <span className="plan-zoom">
-          {onSunWay && <SunControls sun={sunWay} onChange={onSunWay} />}
           <span className="seg">
             <button type="button" onClick={onUndo} disabled={!canUndo}>되돌리기</button>
             <button type="button" onClick={onRedo} disabled={!canRedo}>다시 실행</button>
@@ -556,11 +561,6 @@ export function UnitPlan2D({
               <button type="button" className={cutTool ? 'on' : undefined} onClick={onToggleCutTool}>
                 단면 절단선
               </button>
-              {onMakeSection && (
-                <button type="button" className="primary" onClick={onMakeSection}>
-                  이 배치 단면도
-                </button>
-              )}
             </span>
           )}
         </span>
@@ -666,8 +666,12 @@ export function UnitPlan2D({
                 }}
               >
                 <title>클릭하면 이름을 바꿉니다.</title>
-                <tspan x={X(room.x + room.w / 2)} dy="-0.35em">{room.name}</tspan>
-                <tspan x={X(room.x + room.w / 2)} dy="1.25em" className="piece-size">{(room.w * room.d / 10000).toFixed(1)}㎡</tspan>
+                <tspan x={X(room.x + room.w / 2)} dy={room.d * scale > 36 ? '-0.35em' : '0.35em'}>{room.name}</tspan>
+                {room.d * scale > 36 && (
+                  <tspan x={X(room.x + room.w / 2)} dy="1.35em" className="piece-size">
+                    {Math.round(room.w * 10)}×{Math.round(room.d * 10)}
+                  </tspan>
+                )}
               </text>
             ) : null}
           </g>
@@ -763,17 +767,18 @@ export function UnitPlan2D({
                 onSlide={(event) => startDrag(event, room, 'door', 'slide', door, index)}
               />
             ))}
-            {room.window && (
+            {roomWindows(room).map((window, index) => (
               <OpeningShape
+                key={`${room.id}-window-${index}`}
                 room={room}
-                opening={room.window}
+                opening={window}
                 kind="window"
                 zoom={zoom}
                 X={X}
                 Y={Y}
-                onNode={(event, end) => startDrag(event, room, 'window', end, room.window!)}
-                onSlide={(event) => startDrag(event, room, 'window', 'slide', room.window!)}
-                onWindowMenu={(event) => {
+                onNode={index === 0 ? (event, end) => startDrag(event, room, 'window', end, room.window!) : undefined}
+                onSlide={index === 0 ? (event) => startDrag(event, room, 'window', 'slide', room.window!) : undefined}
+                onWindowMenu={index === 0 ? (event) => {
                   event.preventDefault()
                   event.stopPropagation()
                   onSelect(room)
@@ -781,12 +786,30 @@ export function UnitPlan2D({
                   setWallMenu(null)
                   setBlankMenu(null)
                   setWindowMenu({ roomId: room.id, ...menuPoint(event) })
-                }}
+                } : undefined}
               />
-            )}
+            ))}
           </g>
         ))}
         <WallDimensions plan={plan} width={width} depth={depth} X={X} Y={Y} onResizeSpan={onResizeSpan} />
+        {cuts.map((item) => {
+          const ink = cutMarkInk(item)
+          const active = item.id === activeCutId
+          const line = item.axis === 'h'
+            ? { x1: X(0), y1: Y(item.at), x2: X(width), y2: Y(item.at) }
+            : { x1: X(item.at), y1: Y(depth), x2: X(item.at), y2: Y(0) }
+          const look = item.axis === 'h'
+            ? { x: (line.x1 + line.x2) / 2, y: line.y1 + (item.look >= 0 ? -14 : 14) }
+            : { x: line.x1 + (item.look >= 0 ? 14 : -14), y: (line.y1 + line.y2) / 2 }
+          return (
+            <g key={item.id} pointerEvents="none" opacity={active || !activeCutId ? 1 : 0.55}>
+              <line {...line} stroke={ink} strokeWidth={active ? 2.4 : 1.8} strokeDasharray="12 7" />
+              <circle cx={look.x} cy={look.y} r={3.5} fill={ink} />
+              <text x={line.x1 - 4} y={line.y1 - 8} fontSize={13} fontWeight={700} fill={ink}>{item.mark}</text>
+              <text x={line.x2 + 4} y={line.y2 - 8} fontSize={13} fontWeight={700} fill={ink}>{item.mark}'</text>
+            </g>
+          )
+        })}
         <Sunlight width={width} depth={depth} scale={scale} X={X} Y={Y} way={sunWay} />
       </svg>
       {sizeEdit && (
@@ -1016,7 +1039,7 @@ function OpeningShape({
   zoom: number
   X: (value: number) => number
   Y: (value: number) => number
-  onNode: (event: ReactPointerEvent, end: Exclude<NodeEnd, 'slide'>) => void
+  onNode?: (event: ReactPointerEvent, end: Exclude<NodeEnd, 'slide'>) => void
   onSlide?: (event: ReactPointerEvent) => void
   onFlip?: () => void
   onWindowMenu?: (event: ReactMouseEvent<SVGElement>) => void
@@ -1067,8 +1090,12 @@ function OpeningShape({
   return (
     <g className="plan-opening" onContextMenu={onDoorMenu}>
       {stroke}
-      <OpeningNode cx={X(x)} cy={Y(y)} kind={kind} zoom={zoom} along={horizontal ? 'h' : 'v'} label={kind === 'door' ? '문 시작' : '창문 시작'} onPointerDown={(event) => onNode(event, 'start')} />
-      <OpeningNode cx={X(x2)} cy={Y(y2)} kind={kind} zoom={zoom} along={horizontal ? 'h' : 'v'} label={kind === 'door' ? '문 끝' : '창문 끝'} onPointerDown={(event) => onNode(event, 'end')} />
+      {onNode && (
+        <>
+          <OpeningNode cx={X(x)} cy={Y(y)} kind={kind} zoom={zoom} along={horizontal ? 'h' : 'v'} label={kind === 'door' ? '문 시작' : '창문 시작'} onPointerDown={(event) => onNode(event, 'start')} />
+          <OpeningNode cx={X(x2)} cy={Y(y2)} kind={kind} zoom={zoom} along={horizontal ? 'h' : 'v'} label={kind === 'door' ? '문 끝' : '창문 끝'} onPointerDown={(event) => onNode(event, 'end')} />
+        </>
+      )}
     </g>
   )
 }
@@ -1082,6 +1109,8 @@ const SPACE_KINDS: { kind: UnitRoomKind; label: string }[] = [
   { kind: 'corridor', label: '복도' },
   { kind: 'dress', label: '드레스룸' },
   { kind: 'utility', label: '다용도실' },
+  { kind: 'balcony', label: '발코니' },
+  { kind: 'refuge', label: '대피공간' },
 ]
 
 const DOOR_SIDE: Record<Wall, string> = { south: '남쪽', north: '북쪽', east: '동쪽', west: '서쪽' }
@@ -1119,8 +1148,8 @@ function WallDimensions({
   }
   return (
     <g className="opening-dim" pointerEvents="none">
-      <SegmentChain axis="x" edit={edit} onEdit={setEdit} onCommit={commit} horizontal from={xs} toSvg={X} face={south} chain={70} overall={118} />
-      <SegmentChain axis="y" edit={edit} onEdit={setEdit} onCommit={commit} horizontal={false} from={ys} toSvg={Y} face={west} chain={-74} overall={-122} />
+      <SegmentChain axis="x" edit={edit} onEdit={setEdit} onCommit={commit} horizontal from={xs} toSvg={X} face={south} chain={78} overall={148} />
+      <SegmentChain axis="y" edit={edit} onEdit={setEdit} onCommit={commit} horizontal={false} from={ys} toSvg={Y} face={west} chain={-88} overall={-158} />
     </g>
   )
 }
@@ -1226,6 +1255,23 @@ function DimSpan({
   const gap = Math.sign(at - face) * 14
   const label = formatMm(mm)
   const title = '클릭해서 mm로 입력합니다.'
+  const showLabel = overall || end - start >= 34
+  const value = showLabel ? (
+    <DimValue
+      x={horizontal ? mid : at - 8}
+      y={horizontal ? at - 7 : mid}
+      mm={mm}
+      label={label}
+      editing={editing}
+      title={title}
+      tone={overall ? 'overall' : 'run'}
+      baseline={horizontal ? 'auto' : 'middle'}
+      transform={horizontal ? undefined : `rotate(-90 ${at - 8} ${mid})`}
+      hit={overall ? 78 : Math.min(64, Math.max(36, end - start - 4))}
+      onEdit={() => onEdit(id)}
+      onCommit={onCommit}
+    />
+  ) : null
   if (horizontal) {
     return (
       <g>
@@ -1234,7 +1280,7 @@ function DimSpan({
         <line x1={start} y1={at} x2={end} y2={at} />
         <line x1={start - tick} y1={at + tick} x2={start + tick} y2={at - tick} />
         <line x1={end - tick} y1={at + tick} x2={end + tick} y2={at - tick} />
-        <DimValue x={mid} y={at - 8} mm={mm} label={label} editing={editing} title={title} hit={overall ? 72 : 64} onEdit={() => onEdit(id)} onCommit={onCommit} />
+        {value}
       </g>
     )
   }
@@ -1245,19 +1291,7 @@ function DimSpan({
       <line x1={at} y1={start} x2={at} y2={end} />
       <line x1={at - tick} y1={start + tick} x2={at + tick} y2={start - tick} />
       <line x1={at - tick} y1={end + tick} x2={at + tick} y2={end - tick} />
-      <DimValue
-        x={at - 10}
-        y={mid}
-        mm={mm}
-        label={label}
-        editing={editing}
-        title={title}
-        baseline="middle"
-        transform={`rotate(-90 ${at - 10} ${mid})`}
-        hit={overall ? 72 : 64}
-        onEdit={() => onEdit(id)}
-        onCommit={onCommit}
-      />
+      {value}
     </g>
   )
 }

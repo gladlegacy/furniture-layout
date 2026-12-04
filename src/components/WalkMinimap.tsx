@@ -33,6 +33,8 @@ const KIND_FILL: Record<UnitRoomKind, string> = {
   kitchen: '#d4b090',
   utility: '#c8b79a',
   dress: '#b9ae9c',
+  balcony: '#9db8c9',
+  refuge: '#a8adb8',
 }
 
 export function poseMoved(prev: WalkPose | null, next: WalkPose): boolean {

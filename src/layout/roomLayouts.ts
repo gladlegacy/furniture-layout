@@ -91,7 +91,7 @@ export function layoutChoices(focus: RoomFocus, furniture: Furniture[]): LayoutC
     }
     return dedupe(choices)
   }
-  if (focus === 'bedroom' || focus === 'dress' || focus === 'utility') return fitting(furniture)
+  if (focus === 'bedroom' || focus === 'dress' || focus === 'utility' || focus === 'balcony' || focus === 'refuge') return fitting(furniture)
   return fitting(furniture)
 }
 

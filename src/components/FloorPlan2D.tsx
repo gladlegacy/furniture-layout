@@ -3,7 +3,7 @@ import type { LayoutResult, Opening, Placed, Point, Room } from '../types.ts'
 import { FURNITURE_LABEL } from '../types.ts'
 import type { FurnitureType } from '../types.ts'
 import { formatMm, measureRoom, type EdgeMeasure, type TriangleMeasure } from '../layout/dimensions.ts'
-import { backSegment, furnitureAnchor, furnitureQuad, resizePlaced } from '../layout/geometry.ts'
+import { backSegment, doorQuads, furnitureAnchor, furnitureQuad, isValid, resizePlaced } from '../layout/geometry.ts'
 import { isPictureWindow } from '../layout/pictureWindow.ts'
 import { alongEdge, boundsOf, getEdge, inwardNormal, pointAt, signedArea, slideOpening, snap10, type Bounds } from '../layout/polygon.ts'
 import { DEFAULT_SUN, sunAzimuth, sunBands, sunBearingLabel, type SunTime } from '../layout/sunlight.ts'
@@ -99,6 +99,7 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
   const stopDrag = useRef<(() => void) | null>(null)
   const moveRef = useRef<MoveDrag | null>(null)
   const [move, setMove] = useState<MoveDrag | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [windowMenu, setWindowMenu] = useState<{ id: string; left: number; top: number } | null>(null)
   const [frozen, setFrozen] = useState<Frame | null>(null)
   const live = frameFor(room.outline)
@@ -117,8 +118,30 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
   const points = room.outline.map((point) => `${X(point.x)},${Y(point.y)}`).join(' ')
   const dims = measureRoom(room.outline)
   const ccw = signedArea(room.outline) >= 0
+  const doors = doorQuads(room, openings)
+  const windows = openings.filter((opening) => opening.kind === 'window')
 
   useEffect(() => () => stopDrag.current?.(), [])
+
+  useEffect(() => {
+    const ids = layout?.ok ? layout.placed.map((item) => item.id) : []
+    if (selectedId && !ids.includes(selectedId)) setSelectedId(null)
+  }, [layout, selectedId])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.closest('input, textarea, select') || target.isContentEditable)) return
+      if (event.key.toLowerCase() !== 'r') return
+      if (!selectedId) return
+      if (!svgRef.current || svgRef.current.getClientRects().length === 0) return
+      event.preventDefault()
+      onRotateFurniture?.(selectedId)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onRotateFurniture, selectedId])
 
   useEffect(() => {
     if (!windowMenu) return
@@ -242,6 +265,9 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
         role="img"
         aria-label="가구 배치 평면도"
         onPointerDown={(event) => {
+          if (event.button === 0 && !(event.target instanceof Element && event.target.closest('.furniture-body'))) {
+            setSelectedId(null)
+          }
           if (tool !== 'add') return
           const point = toRoom(event)
           if (point) onInsert?.(point)
@@ -306,15 +332,23 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
             item={item}
             placed={placed}
             scale={frame.scale}
+            selected={item.id === selectedId}
+            invalid={!isValid(item, room, doors, windows, placed.filter((other) => other.id !== item.id))}
             X={X}
             Y={Y}
             onPointerDown={(event) => {
+              if (event.button !== 0) return
+              setSelectedId(item.id)
               const point = pointFromClient(svgRef.current!, event.clientX, event.clientY, frameFor(room.outline), false)
               if (!point) return
               beginMove(event, { kind: 'item', id: item.id, grabX: point.x - item.x, grabY: point.y - item.y, x: item.x, y: item.y, moved: false })
             }}
-            onRotate={() => onRotateFurniture?.(item.id)}
+            onRotate={() => {
+              setSelectedId(item.id)
+              onRotateFurniture?.(item.id)
+            }}
             onResizeStart={(event, signW, signD) => {
+              setSelectedId(item.id)
               const anchor = furnitureAnchor(item, -signW, -signD)
               beginMove(event, { kind: 'resize', id: item.id, anchor, signW, signD, origin: item, item, moved: false })
             }}
@@ -322,7 +356,7 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
         ))}
         <PlanSunlight outline={room.outline} X={X} Y={Y} scale={frame.scale} way={sunWay} />
         <DimensionLayer outline={room.outline} dims={dims} ccw={ccw} X={X} Y={Y} onResizeBox={onResizeBox} onResizeEdge={onResizeEdge} />
-        <VertexNames outline={room.outline} X={X} Y={Y} />
+        {tool && <VertexNames outline={room.outline} X={X} Y={Y} />}
         {tool && room.outline.map((point, index) => (
           <circle
             key={index}
@@ -657,13 +691,14 @@ function OverallDimensions({
       <line x1={left} y1={bottom + 12} x2={left} y2={dimY} className="dim-line" />
       <line x1={right} y1={bottom + 12} x2={right} y2={dimY} className="dim-line" />
       <line x1={left} y1={dimY} x2={right} y2={dimY} className="dim-line" />
-      <DimValue
+        <DimValue
         x={(left + right) / 2}
         y={dimY - 5}
         mm={box.width}
         label={`전체 가로 ${formatMm(box.width)}`}
         editing={edit === 'width'}
         title="전체 가로를 mm로 입력합니다."
+        tone="overall"
         hit={128}
         onEdit={() => onEdit('width')}
         onCommit={onWidth}
@@ -678,6 +713,7 @@ function OverallDimensions({
         label={`전체 세로 ${formatMm(box.depth)}`}
         editing={edit === 'depth'}
         title="전체 세로를 mm로 입력합니다."
+        tone="overall"
         baseline="middle"
         transform={`rotate(-90 ${dimX} ${midY})`}
         hit={128}
@@ -705,6 +741,8 @@ function FurnitureMark({
   item,
   placed,
   scale,
+  selected,
+  invalid,
   X,
   Y,
   onPointerDown,
@@ -714,6 +752,8 @@ function FurnitureMark({
   item: Placed
   placed: Placed[]
   scale: number
+  selected: boolean
+  invalid: boolean
   X: (x: number) => number
   Y: (y: number) => number
   onPointerDown: (event: ReactPointerEvent) => void
@@ -725,9 +765,24 @@ function FurnitureMark({
   const quad = furnitureQuad(item)
   const edge = backSegment(item)
   const points = quad.map((point) => `${X(point.x)},${Y(point.y)}`).join(' ')
+  const handleX = X(item.x + item.w / 2)
+  const handleY = Y(item.y + item.d) - 18
   return (
-    <g className="furniture-body" onPointerDown={onPointerDown}>
-      <polygon points={points} fill={FILL[item.type]} stroke="#1c1c1c" strokeWidth={1.4} />
+    <g
+      className={['furniture-body', selected ? 'is-selected' : '', invalid ? 'is-invalid' : ''].filter(Boolean).join(' ')}
+      onPointerDown={onPointerDown}
+      onDoubleClick={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        onRotate()
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        onRotate()
+      }}
+    >
+      <polygon points={points} fill={FILL[item.type]} stroke={invalid ? '#b42318' : '#1c1c1c'} strokeWidth={invalid || selected ? 2.2 : 1.4} />
       <line
         x1={X(edge.a.x)}
         y1={Y(edge.a.y)}
@@ -789,6 +844,7 @@ function FurnitureMark({
         className="furniture-turn"
         role="button"
         aria-label={`${name} 90도 회전`}
+        transform={`translate(${handleX} ${handleY})`}
         onPointerDown={(event) => {
           event.preventDefault()
           event.stopPropagation()
@@ -799,9 +855,9 @@ function FurnitureMark({
           onRotate()
         }}
       >
-        <title>90도 회전</title>
-        <rect x={X(item.x + item.w) - 30} y={Y(item.y + item.d) + 4} width={26} height={14} />
-        <text x={X(item.x + item.w) - 17} y={Y(item.y + item.d) + 14} textAnchor="middle">90°</text>
+        <title>90도 회전 · R · 우클릭 · 더블클릭</title>
+        <circle r="12" />
+        <path d="M-5 -3.5 A6 6 0 1 1 -5 3.5 M-5 -3.5 L-1.5 -6.5 M-5 -3.5 L-1.5 -0.5" />
       </g>
     </g>
   )

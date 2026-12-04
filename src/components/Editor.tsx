@@ -32,7 +32,7 @@ type EditorProps = {
   onGenerate: () => void
   onReset: () => void
   entries: StoredEntry[]
-  layouts?: { id: string; label: string; detail: string; note: string; selected: boolean }[]
+  layouts?: { id: string; label: string; detail: string; note: string; criteria?: string; selected: boolean }[]
   onSelectLayout?: (id: string) => void
   onSaveInventory: (name: string) => void
   onLoadInventory: (entry: StoredEntry) => void
@@ -96,20 +96,32 @@ export function Editor({
   return (
     <aside className="editor compact">
       {layouts && layouts.length > 0 && (
-        <div className="layout-picks" role="tablist" aria-label="배치안">
-          {layouts.map((layout) => (
-            <button
-              key={layout.id}
-              type="button"
-              role="tab"
-              title={layout.note || layout.detail}
-              aria-selected={layout.selected}
-              className={layout.selected ? 'on' : undefined}
-              onClick={() => onSelectLayout?.(layout.id)}
-            >
-              {layout.label}
-            </button>
-          ))}
+        <div className="layout-guide">
+          <div className="layout-picks" role="tablist" aria-label="배치안">
+            {layouts.map((layout) => (
+              <button
+                key={layout.id}
+                type="button"
+                role="tab"
+                title={layout.criteria || layout.note || layout.detail}
+                aria-selected={layout.selected}
+                className={layout.selected ? 'on' : undefined}
+                onClick={() => onSelectLayout?.(layout.id)}
+              >
+                {layout.label}
+                <abbr className="criteria-mark" title={layout.criteria || layout.note || layout.detail} aria-label="선정 기준">
+                  ⓘ
+                </abbr>
+              </button>
+            ))}
+          </div>
+          {layouts.find((layout) => layout.selected)?.criteria && (
+            <p className="layout-criteria">
+              <span className="criteria-mark" aria-hidden="true">ⓘ</span>
+              <strong>선정 기준</strong>
+              {layouts.find((layout) => layout.selected)?.criteria}
+            </p>
+          )}
         </div>
       )}
       <Fold title="가구">

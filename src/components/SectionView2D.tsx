@@ -4,6 +4,7 @@ import { sectionAxisLabel, sectionLabel, type SectionAxis, type SectionCut, type
 import { planBounds, type UnitPlan } from '../layout/unitPlan.ts'
 
 export function SectionView2D({
+  id,
   cut,
   spec,
   plan,
@@ -15,6 +16,7 @@ export function SectionView2D({
   onSpec,
   onExport,
 }: {
+  id?: string
   cut: SectionCut
   spec: SectionSpec
   plan?: UnitPlan
@@ -28,9 +30,15 @@ export function SectionView2D({
 }) {
   const patch = (key: keyof SectionSpec, value: number) => onSpec({ ...spec, [key]: value })
   return (
-    <figure className="plan section-view">
+    <figure id={id} className="plan section-view">
       <figcaption>
-        <span>절단 위치 · 배치 시안</span>
+        <span className="section-view-title">
+          배치 단면도
+          <abbr className="criteria-mark" title="선택한 절단선 기준 입면/단면 높이 확인" aria-label="배치 단면도 설명">
+            ⓘ
+          </abbr>
+          <small>선택한 절단선 기준 입면/단면 높이 확인</small>
+        </span>
         <span className="plan-zoom">
           <button type="button" className="primary" onClick={onExport}>
             평단면도 CAD(.dwg) 내보내기
@@ -79,6 +87,8 @@ const KEY_FILL: Record<string, string> = {
   kitchen: '#ead7c2',
   utility: '#e4d8c6',
   dress: '#ddd4c6',
+  balcony: '#d7e4ee',
+  refuge: '#d9dce3',
 }
 
 const CUT_H = ['#c45c26', '#ea580c', '#b45309', '#9a3412']
@@ -223,7 +233,7 @@ function PlanCutKey({
           return (
             <g key={item.id} opacity={active ? 1 : 0.55}>
               <line {...line} stroke="transparent" strokeWidth={22} />
-              <line {...line} stroke={ink} strokeWidth={active ? 3 : 2} />
+              <line {...line} stroke={ink} strokeWidth={active ? 3 : 2} strokeDasharray="10 6" />
               <circle cx={look.x} cy={look.y} r={4} fill={ink} />
               <text x={line.x1 - 3} y={line.y1 - 6} fontSize={14} fontWeight={700} fill={ink}>{item.mark}</text>
               <text x={line.x2 + 3} y={line.y2 - 6} fontSize={14} fontWeight={700} fill={ink}>{item.mark}'</text>

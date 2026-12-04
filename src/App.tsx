@@ -17,7 +17,7 @@ import { cadFileName, downloadDwg } from './layout/cad/download.ts'
 import { copyScene, createSample } from './sample.ts'
 import { DEFAULT_SUN, type SunTime } from './layout/sunlight.ts'
 import type { Scene } from './types.ts'
-import { GOAL_LABEL, uid } from './types.ts'
+import { GOAL_CRITERIA, GOAL_LABEL, uid } from './types.ts'
 
 function sceneKey(scene: Scene): string {
   return JSON.stringify(scene)
@@ -167,7 +167,7 @@ export default function App() {
         <>
       <p className="page-lead">
         {mode === 'furniture'
-          ? '배치안을 만든 뒤 평면도에서 가구와 문, 창문을 끌어 옮기고, 가구의 90° 단추로 방향을 바꿀 수 있습니다.'
+          ? '배치안을 만든 뒤 평면도에서 가구와 문, 창문을 끌어 옮기고, 가구를 선택한 뒤 R·우클릭·더블클릭 또는 회전 단추로 90°씩 돌릴 수 있습니다.'
           : '배치 시안에서 칸을 클릭하면 그 방을 고릅니다. 칸은 끌어 옮기고, 변과 모서리로 가로·세로를 바꿉니다.'}
       </p>
       <div style={{ display: mode === 'furniture' ? undefined : 'none' }}>
@@ -201,6 +201,7 @@ export default function App() {
               label: item.label,
               detail: item.result.ok ? formatArea(item.result.openAreaCm2) : '배치 불가',
               note: choiceNote(item.choice, item.result.placed.map((piece) => piece.type), item.result.message),
+              criteria: GOAL_CRITERIA[item.choice.goal],
               selected: item.id === activeLayout?.id,
             }))}
             onSelectLayout={setLayoutId}

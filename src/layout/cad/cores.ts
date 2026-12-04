@@ -13,7 +13,7 @@ export function coreDetails(rooms: { name: string; kind: string; x: number; y: n
       hatches.push(...built.hatches)
       return
     }
-    if (title.includes('발코니') || title.includes('balcony')) {
+    if (title.includes('발코니') || title.includes('balcony') || room.kind === 'refuge' || title.includes('대피')) {
       hatches.push(tileHatch(room, `tile-balc-${index}`))
       return
     }

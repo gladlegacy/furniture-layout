@@ -1,5 +1,5 @@
 import { boundsOf } from '../polygon.ts'
-import { doorSwingPoints, passageSpans, planBounds, roomDoors, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom } from '../unitPlan.ts'
+import { doorSwingPoints, passageSpans, planBounds, roomDoors, roomWindows, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom } from '../unitPlan.ts'
 import { CAD_PRESET } from './preset.ts'
 import type { SectionAxis, SectionBehind, SectionCut, SectionHit, SectionSlice } from './sectionTypes.ts'
 import type { CadSource } from './types.ts'
@@ -107,10 +107,10 @@ function sliceUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>, cu
       const elev = elevationOpening(room, opening, 'door', cut, at, alongOf)
       if (elev) behind.push(elev)
     }
-    if (room.window) {
-      const punched = openingHit(room, room.window, 'window', cut, at, alongOf)
+    for (const window of roomWindows(room)) {
+      const punched = openingHit(room, window, 'window', cut, at, alongOf)
       if (punched) hits.push(punched)
-      const elev = elevationOpening(room, room.window, 'window', cut, at, alongOf)
+      const elev = elevationOpening(room, window, 'window', cut, at, alongOf)
       if (elev) behind.push(elev)
     }
     const items = furnitureByRoom[room.id] ?? []
@@ -292,7 +292,7 @@ function dropOf(room: UnitRoom): number {
   const title = `${room.kind}${room.name}`
   if (title.includes('bathroom') || title.includes('화장실')) return 50
   if (title.includes('entrance') || title.includes('현관')) return 30
-  if (title.includes('발코니') || title.includes('balcony')) return 100
+  if (title.includes('발코니') || title.includes('balcony') || title.includes('refuge') || title.includes('대피')) return 100
   return 0
 }
 

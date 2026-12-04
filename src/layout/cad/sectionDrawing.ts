@@ -503,38 +503,38 @@ function drawKeyMap(
     const y = sy(cut.at)
     const x0 = sx(minX)
     const x1 = sx(minX + width)
-    acc.fixtures.push({ layer: 'A-SECT-STR', kind: 'line', a: { x: x0, y }, b: { x: x1, y } })
     acc.texts.push(label('keymap-mark-a', x0 - 160, y + 40, cut.mark, 160))
     acc.texts.push(label('keymap-mark-b', x1 + 40, y + 40, `${cut.mark}'`, 160))
-    const mx = (x0 + x1) / 2
-    acc.fixtures.push({
-      layer: 'A-SECT-STR',
-      kind: 'polyline',
-      closed: true,
-      points: [
-        { x: mx, y: y + look * 160 },
-        { x: mx - 70, y: y + look * 40 },
-        { x: mx + 70, y: y + look * 40 },
-      ],
-    })
+    for (const x of [x0, x1]) {
+      acc.fixtures.push({
+        layer: 'A-SECT-STR',
+        kind: 'polyline',
+        closed: true,
+        points: [
+          { x, y: y + look * 160 },
+          { x: x - 70, y: y + look * 40 },
+          { x: x + 70, y: y + look * 40 },
+        ],
+      })
+    }
   } else {
     const x = sx(cut.at)
     const y0 = sy(minY)
     const y1 = sy(minY + depth)
-    acc.fixtures.push({ layer: 'A-SECT-STR', kind: 'line', a: { x, y: y0 }, b: { x, y: y1 } })
     acc.texts.push(label('keymap-mark-a', x - 40, y0 - 80, cut.mark, 160))
     acc.texts.push(label('keymap-mark-b', x - 40, y1 + 40, `${cut.mark}'`, 160))
-    const my = (y0 + y1) / 2
-    acc.fixtures.push({
-      layer: 'A-SECT-STR',
-      kind: 'polyline',
-      closed: true,
-      points: [
-        { x: x + look * 160, y: my },
-        { x: x + look * 40, y: my - 70 },
-        { x: x + look * 40, y: my + 70 },
-      ],
-    })
+    for (const y of [y0, y1]) {
+      acc.fixtures.push({
+        layer: 'A-SECT-STR',
+        kind: 'polyline',
+        closed: true,
+        points: [
+          { x: x + look * 160, y },
+          { x: x + look * 40, y: y - 70 },
+          { x: x + look * 40, y: y + 70 },
+        ],
+      })
+    }
   }
   return { minX: origin.x, minY: origin.y, maxX: origin.x + frameW, maxY: origin.y + frameH }
 }

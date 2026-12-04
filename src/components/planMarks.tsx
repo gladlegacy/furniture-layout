@@ -10,6 +10,7 @@ export function DimValue({
   transform,
   baseline = 'auto',
   hit = 64,
+  tone = 'run',
   onEdit,
   onCommit,
 }: {
@@ -22,6 +23,7 @@ export function DimValue({
   transform?: string
   baseline?: 'middle' | 'auto'
   hit?: number
+  tone?: 'run' | 'overall'
   onEdit: () => void
   onCommit: (cm: number | null) => void
 }) {
@@ -71,7 +73,7 @@ export function DimValue({
       }}
     >
       <rect x={x - hit / 2} y={top} width={hit} height={18} fill="transparent" />
-      <text x={x} y={y} textAnchor="middle" dominantBaseline={baseline === 'middle' ? 'middle' : undefined} className="dim">
+      <text x={x} y={y} textAnchor="middle" dominantBaseline={baseline === 'middle' ? 'middle' : undefined} className={tone === 'overall' ? 'dim dim-overall' : 'dim dim-run'}>
         <title>{title}</title>
         {label}
       </text>

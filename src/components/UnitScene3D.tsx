@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { NoToneMapping, Plane, Raycaster, Vector2, Vector3, type Object3D, type OrthographicCamera } from 'three'
-import { passageSpans, roomDoors, type OpenSpan, type UnitPlan, type UnitRoom } from '../layout/unitPlan.ts'
+import { passageSpans, roomDoors, roomWindows, type OpenSpan, type UnitPlan, type UnitRoom } from '../layout/unitPlan.ts'
 import type { FurnitureType, Placed, Wall } from '../types.ts'
 import { DEFAULT_SIZE } from '../types.ts'
 import { ceilingsFromRooms, lightsFromUnitRooms, type SunTime } from '../layout/sunlight.ts'
@@ -18,7 +18,7 @@ const THICK = 0.12
 const DOOR_HEIGHT = 2
 
 function KindFloor({ room }: { room: UnitRoom }) {
-  const wet = room.kind === 'bathroom' || room.kind === 'utility'
+  const wet = room.kind === 'bathroom' || room.kind === 'utility' || room.kind === 'balcony' || room.kind === 'refuge'
   const map = useMemo(
     () => (wet ? tileFloorMap(room.w / 42, room.d / 42) : woodFloorMap(room.w / 70, room.d / 16)),
     [room.d, room.w, wet],
@@ -147,12 +147,13 @@ function buildPieces(plan: UnitPlan): Piece[] {
           into: door.swing === 'out' ? (inward === 1 ? -1 : 1) : inward,
         })
       }
-      if (room.window?.wall === edge.wall) {
+      for (const window of roomWindows(room)) {
+        if (window.wall !== edge.wall) continue
         holes.push({
-          a: (origin + room.window.offset) / 100,
-          b: (origin + room.window.offset + room.window.width) / 100,
-          y0: room.window.sill / 100,
-          y1: Math.min(HEIGHT, (room.window.sill + room.window.height) / 100),
+          a: (origin + window.offset) / 100,
+          b: (origin + window.offset + window.width) / 100,
+          y0: window.sill / 100,
+          y1: Math.min(HEIGHT, (window.sill + window.height) / 100),
           kind: 'window',
         })
       }

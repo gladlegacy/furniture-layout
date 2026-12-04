@@ -1,6 +1,6 @@
 import type { Opening, Room, Wall } from '../types.ts'
 import { getEdge, inwardNormal, signedArea } from './polygon.ts'
-import type { UnitRoom } from './unitPlan.ts'
+import { roomWindows, type UnitRoom } from './unitPlan.ts'
 
 /** Clock time plus calendar date. Solar position is computed for Seoul. */
 export type SunTime = {
@@ -208,24 +208,24 @@ const OUTWARD: Record<Wall, { x: number; z: number }> = {
 }
 
 export function lightsFromUnitRooms(rooms: UnitRoom[]): WindowLight[] {
-  return rooms.flatMap((room) => {
-    if (!room.window) return []
-    const opening = room.window
-    const along = opening.wall === 'north' || opening.wall === 'south'
-    const mid = opening.offset + opening.width / 2
-    const x = (along ? room.x + mid : opening.wall === 'west' ? room.x : room.x + room.w) / 100
-    const z = (along ? (opening.wall === 'south' ? room.y : room.y + room.d) : room.y + mid) / 100
-    const face = OUTWARD[opening.wall]
-    return [{
-      x,
-      y: (opening.sill + opening.height / 2) / 100,
-      z,
-      width: opening.width / 100,
-      height: opening.height / 100,
-      outwardX: face.x,
-      outwardZ: face.z,
-    }]
-  })
+  return rooms.flatMap((room) =>
+    roomWindows(room).map((opening) => {
+      const along = opening.wall === 'north' || opening.wall === 'south'
+      const mid = opening.offset + opening.width / 2
+      const x = (along ? room.x + mid : opening.wall === 'west' ? room.x : room.x + room.w) / 100
+      const z = (along ? (opening.wall === 'south' ? room.y : room.y + room.d) : room.y + mid) / 100
+      const face = OUTWARD[opening.wall]
+      return {
+        x,
+        y: (opening.sill + opening.height / 2) / 100,
+        z,
+        width: opening.width / 100,
+        height: opening.height / 100,
+        outwardX: face.x,
+        outwardZ: face.z,
+      }
+    }),
+  )
 }
 
 export function lightsFromOpenings(room: Room, openings: Opening[]): WindowLight[] {

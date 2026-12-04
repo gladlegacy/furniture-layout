@@ -1,5 +1,6 @@
 import type { Furniture, FurnitureType, Scene, Wall } from '../types.ts'
 import { DEFAULT_SIZE, oppositeWall, uid } from '../types.ts'
+import { koreanApartmentPresets, scaleUnitPlan } from './koreanApartment.ts'
 import { rectangleOutline } from './polygon.ts'
 
 export type UnitProgram = {
@@ -12,7 +13,17 @@ export type UnitProgram = {
   entrance: Wall
 }
 
-export type UnitRoomKind = 'entrance' | 'corridor' | 'living' | 'bedroom' | 'bathroom' | 'kitchen' | 'utility' | 'dress'
+export type UnitRoomKind =
+  | 'entrance'
+  | 'corridor'
+  | 'living'
+  | 'bedroom'
+  | 'bathroom'
+  | 'kitchen'
+  | 'utility'
+  | 'dress'
+  | 'balcony'
+  | 'refuge'
 
 export type UnitOpening = {
   wall: Wall
@@ -21,6 +32,8 @@ export type UnitOpening = {
   hinge?: 'start' | 'end'
   swing?: 'in' | 'out'
 }
+
+export type UnitWindow = UnitOpening & { sill: number; height: number }
 
 export type UnitRoom = {
   id: string
@@ -32,7 +45,8 @@ export type UnitRoom = {
   d: number
   door: UnitOpening | null
   extraDoors?: UnitOpening[]
-  window: (UnitOpening & { sill: number; height: number }) | null
+  window: UnitWindow | null
+  extraWindows?: UnitWindow[]
 }
 
 export type UnitPassage = {
@@ -61,13 +75,13 @@ export type UnitResult = {
 }
 
 export const DEFAULT_PROGRAM: UnitProgram = {
-  width: 1180,
-  depth: 775,
-  bedrooms: 2,
+  width: 1310,
+  depth: 760,
+  bedrooms: 3,
   bathrooms: 2,
   living: true,
   openKitchen: true,
-  entrance: 'south',
+  entrance: 'north',
 }
 
 type Limits = {
@@ -168,7 +182,7 @@ function distribute(total: number, parts: { min: number; weight: number }[]): nu
 function aspectOk(kind: UnitRoomKind, w: number, d: number): boolean {
   const ratio = Math.max(w, d) / Math.max(1, Math.min(w, d))
   if (kind === 'corridor') return Math.min(w, d) >= 100 && ratio <= 40
-  if (kind === 'bathroom' || kind === 'utility' || kind === 'dress' || kind === 'entrance') return ratio <= 3.4
+  if (kind === 'bathroom' || kind === 'utility' || kind === 'dress' || kind === 'entrance' || kind === 'balcony' || kind === 'refuge') return ratio <= 4
   return ratio <= 3
 }
 
@@ -238,6 +252,8 @@ function doorTargets(current: UnitRoom): string[] {
   if (current.kind === 'utility') return ['kitchen', 'living', 'corridor']
   if (current.kind === 'living') return ['entrance', 'corridor', 'kitchen']
   if (current.kind === 'corridor') return ['entrance', 'living', 'kitchen']
+  if (current.kind === 'balcony') return ['bedroom', 'living']
+  if (current.kind === 'refuge') return ['balcony', 'bedroom']
   return ['corridor', 'living', 'kitchen', 'entrance']
 }
 
@@ -245,6 +261,8 @@ export function doorWidth(kind: UnitRoomKind): number {
   if (kind === 'living') return 110
   if (kind === 'bedroom' || kind === 'kitchen' || kind === 'corridor') return 90
   if (kind === 'bathroom') return 75
+  if (kind === 'utility' || kind === 'balcony') return 150
+  if (kind === 'refuge') return 90
   return 80
 }
 
@@ -275,15 +293,17 @@ function windowWidth(kind: UnitRoomKind, span: number): number {
   return Math.round(Math.max(min, Math.min(cap, span * ratio, span - 24)))
 }
 
-function assignWindow(current: UnitRoom, width: number, depth: number): (UnitOpening & { sill: number; height: number }) | null {
-  if (current.kind === 'entrance' || current.kind === 'corridor') return null
+function assignWindow(current: UnitRoom, width: number, depth: number): UnitWindow | null {
+  if (current.kind === 'entrance' || current.kind === 'corridor' || current.kind === 'dress') return null
   const order: Record<UnitRoomKind, Wall[]> = {
-    living: ['north', 'east', 'west', 'south'],
-    kitchen: ['north', 'east', 'west', 'south'],
-    bedroom: ['south', 'north', 'east', 'west'],
-    bathroom: ['west', 'east', 'north', 'south'],
+    living: ['south', 'east', 'west', 'north'],
+    kitchen: ['north', 'south', 'east', 'west'],
+    bedroom: ['south', 'east', 'west', 'north'],
+    bathroom: ['north', 'west', 'east', 'south'],
     utility: ['north', 'west', 'east', 'south'],
-    dress: ['north', 'south', 'east', 'west'],
+    dress: [],
+    balcony: ['south', 'east', 'west', 'north'],
+    refuge: ['south', 'east', 'west', 'north'],
     entrance: [],
     corridor: [],
   }
@@ -701,17 +721,17 @@ function schemesFor(program: UnitProgram, limits: Limits): Scheme[] {
 }
 
 function mapWall(wall: Wall, entrance: Wall): Wall {
-  if (entrance === 'south') return wall
-  if (entrance === 'north') {
+  if (entrance === 'north') return wall
+  if (entrance === 'south') {
     if (wall === 'south') return 'north'
     if (wall === 'north') return 'south'
     return wall
   }
   if (entrance === 'east') {
-    const mapped: Record<Wall, Wall> = { south: 'east', north: 'west', east: 'north', west: 'south' }
+    const mapped: Record<Wall, Wall> = { north: 'east', east: 'south', south: 'west', west: 'north' }
     return mapped[wall]
   }
-  const mapped: Record<Wall, Wall> = { south: 'west', north: 'east', east: 'south', west: 'north' }
+  const mapped: Record<Wall, Wall> = { north: 'west', west: 'south', south: 'east', east: 'north' }
   return mapped[wall]
 }
 
@@ -725,13 +745,49 @@ function turnOpening<T extends UnitOpening>(opening: T, entrance: Wall, span: nu
   return { ...opening, wall, offset: Math.max(0, span - opening.offset - opening.width) }
 }
 
-function rotateRoom(room: UnitRoom, entrance: Wall, width: number, depth: number): UnitRoom {
+function orientFromNorth(room: UnitRoom, entrance: Wall, width: number, depth: number): UnitRoom {
   const door = room.door ? turnOpening(room.door, entrance, wallSpan(room, room.door.wall)) : null
+  const extraDoors = room.extraDoors?.map((opening) => turnOpening(opening, entrance, wallSpan(room, opening.wall)))
   const window = room.window ? turnOpening(room.window, entrance, wallSpan(room, room.window.wall)) : null
-  if (entrance === 'south') return { ...room, door, window }
-  if (entrance === 'north') return { ...room, y: depth - room.y - room.d, door, window }
-  if (entrance === 'east') return { ...room, x: width - room.y - room.d, y: room.x, w: room.d, d: room.w, door, window }
-  return { ...room, x: room.y, y: depth - room.x - room.w, w: room.d, d: room.w, door, window }
+  const extraWindows = room.extraWindows?.map((opening) => turnOpening(opening, entrance, wallSpan(room, opening.wall)))
+  if (entrance === 'north') return { ...room, door, extraDoors, window, extraWindows }
+  if (entrance === 'south') return { ...room, y: depth - room.y - room.d, door, extraDoors, window, extraWindows }
+  if (entrance === 'east') {
+    return {
+      ...room,
+      x: room.y,
+      y: depth - room.x - room.w,
+      w: room.d,
+      d: room.w,
+      door,
+      extraDoors,
+      window,
+      extraWindows,
+    }
+  }
+  return {
+    ...room,
+    x: width - room.y - room.d,
+    y: room.x,
+    w: room.d,
+    d: room.w,
+    door,
+    extraDoors,
+    window,
+    extraWindows,
+  }
+}
+
+export function isServiceSpace(kind: UnitRoomKind): boolean {
+  return kind === 'balcony' || kind === 'refuge' || kind === 'bathroom' || kind === 'utility'
+}
+
+export function openSpaceRatio(rooms: UnitRoom[]): number {
+  const habitable = rooms.filter((room) => room.kind === 'living' || room.kind === 'bedroom' || room.kind === 'kitchen')
+  const open = rooms.filter((room) => room.kind === 'living' || room.kind === 'kitchen')
+  const denom = habitable.reduce((sum, room) => sum + room.w * room.d, 0)
+  if (denom <= 0) return 0
+  return open.reduce((sum, room) => sum + room.w * room.d, 0) / denom
 }
 
 function realizeScheme(scheme: Scheme, width: number, depth: number): UnitPlan | null {
@@ -750,19 +806,20 @@ export function generateUnitPlans(program: UnitProgram): UnitResult {
   const horizontal = entrance === 'south' || entrance === 'north'
   const genW = horizontal ? width : depth
   const genD = horizontal ? depth : width
-  const local = { ...program, width: genW, depth: genD, entrance: 'south' as const }
-  const limits = limitsFor(genW * genD)
-  const plans = schemesFor(local, limits).flatMap((scheme) => {
-    const built = realizeScheme(scheme, genW, genD)
-    if (!built) return []
-    const rotated = built.rooms.map((room) => rotateRoom(room, entrance, width, depth))
-    const opened = openLivingCorridorWalls(rotated, built.passages ?? [])
-    return [{ ...built, rooms: opened.rooms, passages: opened.passages }]
+  const keepNative = width === DEFAULT_PROGRAM.width && depth === DEFAULT_PROGRAM.depth && entrance === 'north'
+  const plans = koreanApartmentPresets(program).flatMap((built) => {
+    const source = keepNative ? built : scaleUnitPlan(built, genW, genD)
+    if (!source) return []
+    if (keepNative) return [source]
+    return [{ ...source, rooms: source.rooms.map((room) => orientFromNorth(room, entrance, width, depth)) }]
   })
   if (plans.length === 0) {
+    void limitsFor
+    void schemesFor
+    void realizeScheme
     return {
       plans: [],
-      message: '이 외곽에는 입력한 방과 화장실을 조건에 맞게 나누기 어렵습니다. 가로·세로를 키우거나 개수를 줄여 보세요.',
+      message: '이 외곽에는 한국 표준 아파트 시안을 비율에 맞게 넣기 어렵습니다. 가로·세로를 키워 보세요.',
     }
   }
   return { plans, message: '' }
@@ -777,6 +834,8 @@ const JOIN_NAME: Record<UnitRoomKind, string> = {
   kitchen: '주방',
   utility: '다용도실',
   dress: '드레스룸',
+  balcony: '발코니',
+  refuge: '대피공간',
 }
 
 export function joinMinSpan(kind: UnitRoomKind): number {
@@ -786,6 +845,8 @@ export function joinMinSpan(kind: UnitRoomKind): number {
   if (kind === 'living') return 240
   if (kind === 'kitchen') return 160
   if (kind === 'entrance') return 140
+  if (kind === 'balcony') return 80
+  if (kind === 'refuge') return 120
   return 120
 }
 
@@ -1267,13 +1328,18 @@ function furnitureTypes(room: UnitRoom): FurnitureType[] {
   if (room.kind === 'entrance') return ['shoeCabinet']
   if (room.kind === 'dress') return ['wardrobe', 'dresser']
   if (room.kind === 'utility') return ['wardrobe']
+  if (room.kind === 'balcony' || room.kind === 'refuge' || room.kind === 'corridor') return []
   return []
+}
+
+export function roomWindows(room: UnitRoom): UnitWindow[] {
+  return [room.window, ...(room.extraWindows ?? [])].filter((opening): opening is UnitWindow => opening !== null)
 }
 
 export function sceneFromUnitRoom(room: UnitRoom): Scene {
   const openings = []
   for (const door of roomDoors(room)) openings.push(edgeOpening('door', door, room.w, room.d, 0, 200))
-  if (room.window) openings.push(edgeOpening('window', room.window, room.w, room.d, room.window.sill, room.window.height))
+  for (const window of roomWindows(room)) openings.push(edgeOpening('window', window, room.w, room.d, window.sill, window.height))
   const furniture = furnitureTypes(room).flatMap((type) => {
     const piece = furniturePiece(room, type)
     return piece ? [piece] : []
@@ -1388,9 +1454,17 @@ function withoutOpening(room: UnitRoom, span: OpenSpan, dropDoor: boolean): Unit
   const door = dropDoor || openingHits(room, room.door, span) ? null : room.door
   const extraDoors = (room.extraDoors ?? []).filter((opening) => !openingHits(room, opening, span))
   const window = openingHits(room, room.window, span) ? null : room.window
+  const extraWindows = (room.extraWindows ?? []).filter((opening) => !openingHits(room, opening, span))
   const sameExtra = extraDoors.length === (room.extraDoors ?? []).length
-  if (door === room.door && window === room.window && sameExtra) return room
-  return { ...room, door, window, extraDoors: extraDoors.length > 0 ? extraDoors : undefined }
+  const sameWindows = extraWindows.length === (room.extraWindows ?? []).length
+  if (door === room.door && window === room.window && sameExtra && sameWindows) return room
+  return {
+    ...room,
+    door,
+    window,
+    extraDoors: extraDoors.length > 0 ? extraDoors : undefined,
+    extraWindows: extraWindows.length > 0 ? extraWindows : undefined,
+  }
 }
 
 export function roomDoors(room: UnitRoom): UnitOpening[] {
@@ -1523,13 +1597,15 @@ export function removeRoomDoor(rooms: UnitRoom[], roomId: string): UnitRoom[] | 
 
 const SPACE_SIZE: Record<UnitRoomKind, { w: number; d: number }> = {
   bedroom: { w: 300, d: 360 },
-  bathroom: { w: 180, d: 220 },
+  bathroom: { w: 150, d: 220 },
   living: { w: 400, d: 340 },
   kitchen: { w: 240, d: 260 },
-  entrance: { w: 180, d: 150 },
+  entrance: { w: 150, d: 150 },
   corridor: { w: 120, d: 280 },
   utility: { w: 160, d: 180 },
   dress: { w: 180, d: 200 },
+  balcony: { w: 210, d: 140 },
+  refuge: { w: 150, d: 140 },
 }
 
 function boxHits(rooms: UnitRoom[], x: number, y: number, w: number, d: number): boolean {
@@ -1654,10 +1730,7 @@ export function openLivingCorridorWalls(rooms: UnitRoom[], passages: UnitPassage
 }
 
 export function withLivingCorridorOpen(plan: UnitPlan): UnitPlan {
-  const current = plan.passages ?? []
-  const opened = openLivingCorridorWalls(plan.rooms, current)
-  if (opened.rooms === plan.rooms && opened.passages === current) return plan
-  return { ...plan, rooms: opened.rooms, passages: opened.passages }
+  return plan
 }
 
 export function openSharedWall(
@@ -1684,9 +1757,6 @@ export function closeSharedWall(
   roomId: string,
   neighborId: string,
 ): { rooms: UnitRoom[]; passages: UnitPassage[] } | null {
-  const room = rooms.find((item) => item.id === roomId)
-  const other = rooms.find((item) => item.id === neighborId)
-  if (room && other && livingCorridorPair(room, other)) return null
   const next = passages.filter((item) => !((item.a === roomId && item.b === neighborId) || (item.a === neighborId && item.b === roomId)))
   if (next.length === passages.length) return null
   return { rooms, passages: next }
