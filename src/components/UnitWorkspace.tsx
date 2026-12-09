@@ -14,6 +14,7 @@ import {
   removeRoomDoorAt,
   closeSharedWall,
   openDoorway,
+  toggleDoorLeaf,
   openSharedWall,
   withLivingCorridorOpen,
   removeUnitRoom,
@@ -28,6 +29,7 @@ import {
   type UnitProgram,
   type UnitRoom,
 } from '../layout/unitPlan.ts'
+import { furnishUnitPlan } from '../layout/apartmentFurnish.ts'
 import { nextWindowSize } from '../layout/pictureWindow.ts'
 import type { RoomFocus, RoomFurnishing } from '../layout/roomLayouts.ts'
 import type { Placed, Scene, Wall } from '../types.ts'
@@ -268,9 +270,10 @@ export function UnitWorkspace({
   const placedByRoom = useMemo(() => {
     const map: Record<string, Placed[]> = {}
     if (!active) return map
+    const seeded = furnishUnitPlan(active)
     for (const room of active.rooms) {
       const saved = furnishings[`${active.id}:${room.id}`]
-      if (saved) map[room.id] = saved.placed
+      map[room.id] = saved ? saved.placed : seeded[room.id] ?? []
     }
     return map
   }, [active, furnishings])
@@ -291,7 +294,7 @@ export function UnitWorkspace({
 
   const openSelected = () => {
     if (!selected || selected.kind === 'corridor' || selected.kind === 'balcony' || selected.kind === 'refuge') return
-    onOpenRoom(sceneFromUnitRoom(selected), selected.kind, roomKey(selected.id))
+    onOpenRoom(sceneFromUnitRoom(selected, active ?? undefined), selected.kind, roomKey(selected.id))
   }
 
   return (
@@ -361,29 +364,6 @@ export function UnitWorkspace({
             <button type="button" onClick={() => onOpenRoom(sceneFromEnvelope(program.width, program.depth, program.entrance), 'general', null)}>
               집 크기로 가구 배치
             </button>
-            <div className="section-action">
-              <button
-                type="button"
-                disabled={!active}
-                title="선택한 절단선 기준 입면/단면 높이 확인"
-                onClick={() => {
-                  if (!active) return
-                  if (cuts.length === 0) {
-                    const pair = planSectionCuts(active)
-                    setCuts(pair)
-                    setActiveCutId(pair[0]!.id)
-                  }
-                  setCutTool(false)
-                  document.getElementById('unit-section-view')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-                }}
-              >
-                배치 단면도
-                <abbr className="criteria-mark" title="선택한 절단선 기준 입면/단면 높이 확인" aria-label="배치 단면도 설명">
-                  ⓘ
-                </abbr>
-              </button>
-              <span>선택한 절단선 기준 입면/단면 높이 확인</span>
-            </div>
           </div>
         </div>
         <InventoryPanel
@@ -551,6 +531,11 @@ export function UnitWorkspace({
                   return { ...room, door: { ...room.door, swing: room.door.swing === 'out' ? 'in' : 'out' } }
                 })
               }}
+              onDoorLeaf={(roomId, index) => {
+                const next = toggleDoorLeaf(active.rooms, roomId, index)
+                if (!next) return
+                writePlan({ ...active, rooms: next })
+              }}
               onAddDoor={(roomId, place) => {
                 const next = place
                   ? addRoomDoorAt(active.rooms, active.passages ?? [], roomId, place.wall, place.at)
@@ -641,7 +626,6 @@ export function UnitWorkspace({
             />
             {cadSource && activeCut && (
               <SectionView2D
-                id="unit-section-view"
                 cut={activeCut}
                 spec={sectionSpec}
                 plan={active}

@@ -1,5 +1,5 @@
 import type { CadPoint } from './coordinates.ts'
-import { boundsFrom, cleanRing, isUsefulLine } from './cleanGeometry.ts'
+import { boundsFrom, cleanRing, isUsefulLine, prepareDocument } from './cleanGeometry.ts'
 import { CAD_LINETYPES, CAD_PRESET, presetLayers } from './preset.ts'
 import type { CadDimension, CadDocument, CadDoor, CadHatch, CadStroke, CadText, CadWall, CadWindow, CadSource } from './types.ts'
 
@@ -16,9 +16,10 @@ class Handles {
 }
 
 export function writeDxf(document: CadDocument): string {
+  const clean = prepareDocument(document)
   const handles = new Handles()
-  const layers = document.layers.length ? document.layers : presetLayers()
-  const view = viewOf(boundsOf(document))
+  const layers = clean.layers.length ? clean.layers : presetLayers()
+  const view = viewOf(boundsOf(clean))
   const model = handles.next()
   const paper = handles.next()
   const dict = handles.next()
@@ -29,24 +30,39 @@ export function writeDxf(document: CadDocument): string {
     ...blocks(handles, model, paper),
     [0, 'SECTION'],
     [2, 'ENTITIES'],
-    ...document.walls.flatMap((wall) => wallEntities(wall, handles)),
-    ...document.hatches.flatMap((hatch) => hatchEntities(hatch, handles)),
-    ...document.doors.flatMap((door) => doorEntities(door, handles)),
-    ...document.windows.flatMap((window) => windowEntities(window, handles)),
-    ...document.furniture.flatMap((item) => (
-      item.width > 0.5 && item.depth > 0.5
-        ? closedLines(item.layer.name, orientedRect(item.x, item.y, item.width, item.depth, item.rotation), handles)
-        : []
+    ...clean.walls.flatMap((wall) => wallEntities(wall, handles)),
+    ...clean.hatches.flatMap((hatch) => hatchEntities(hatch, handles)),
+    ...clean.doors.flatMap((door) => doorEntities(door, handles)),
+    ...clean.windows.flatMap((window) => windowEntities(window, handles)),
+    ...clean.furniture.flatMap((item) => (
+      closedLines(item.layer.name, orientedRect(item.x, item.y, item.width, item.depth, item.rotation), handles)
     )),
-    ...document.fixtures.flatMap((stroke) => strokeEntities(stroke, handles)),
-    ...document.texts.flatMap((text) => textEntities(text, handles)),
-    ...document.dimensions.flatMap((dim) => dimensionEntities(dim, handles)),
+    ...clean.fixtures.flatMap((stroke) => strokeEntities(stroke, handles)),
+    ...clean.texts.flatMap((text) => textEntities(text, handles)),
+    ...clean.dimensions.flatMap((dim) => dimensionEntities(dim, handles)),
     [0, 'ENDSEC'],
     ...objects(dict, group),
     [0, 'EOF'],
   ]
-  const text = body.map(([code, value]) => `${String(code).padStart(3, ' ')}\n${value}`).join('\n') + '\n'
+  const text = stripPointEntities(body).map(([code, value]) => `${String(code).padStart(3, ' ')}\n${value}`).join('\n') + '\n'
   return text
+}
+
+function stripPointEntities(body: Pair[]): Pair[] {
+  const out: Pair[] = []
+  let skip = false
+  for (const pair of body) {
+    if (pair[0] === 0 && pair[1] === 'POINT') {
+      skip = true
+      continue
+    }
+    if (skip) {
+      if (pair[0] === 0) skip = false
+      else continue
+    }
+    if (!skip) out.push(pair)
+  }
+  return out
 }
 
 export function downloadDxf(source: CadSource, filename = 'plan.dwg'): void {
@@ -542,12 +558,16 @@ function clipDiag(minX: number, minY: number, maxX: number, maxY: number, sum: n
 }
 
 function doorEntities(door: CadDoor, handles: Handles): Pair[] {
-  const radius = Math.hypot(door.closed.x - door.hinge.x, door.closed.y - door.hinge.y) || door.width
-  const sweep = minorArc(door.startAngle, door.endAngle)
-  return [
+  const body = [
     ...door.frame.flatMap((poly) => closedLines('A-DOOR', poly, handles)),
     ...closedLines('A-DOOR', door.leaf, handles),
     ...line('A-DOOR', door.hinge, door.closed, handles),
+  ]
+  if (door.sliding) return body
+  const radius = Math.hypot(door.closed.x - door.hinge.x, door.closed.y - door.hinge.y) || door.width
+  const sweep = minorArc(door.startAngle, door.endAngle)
+  return [
+    ...body,
     ...arc('A-DOOR-SWING', door.hinge, radius, sweep.start, sweep.end, handles),
     ...line('A-DOOR-SWING', door.hinge, door.open, handles),
   ]
@@ -638,7 +658,7 @@ function lwPolyline(layer: string, points: CadPoint[], handles: Handles): Pair[]
 
 function line(layer: string, a: CadPoint, b: CadPoint, handles: Handles): Pair[] {
   if (!isUsefulLine(a, b)) return []
-  if (layer === 'A-DOOR-SWING') return dashedLine(layer, a, b, handles)
+  if (layer === 'A-DOOR-SWING' || (layer === 'A-SECT-MARK' && Math.hypot(b.x - a.x, b.y - a.y) > 400)) return dashedLine(layer, a, b, handles)
   return rawLine(layer, a, b, handles)
 }
 

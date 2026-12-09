@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type P
 import { formatMm } from '../layout/dimensions.ts'
 import { furnitureQuad } from '../layout/geometry.ts'
 import { isPictureWindow } from '../layout/pictureWindow.ts'
-import { doorSwingPoints, joinMinSpan, livingCorridorPair, neighborOnSegment, neighborsAcrossDoor, passageSpans, roomBoxFits, roomDoors, roomFits, roomWindows, settleRoom, wallLinks, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom, type UnitRoomKind } from '../layout/unitPlan.ts'
+import { doorSwingPoints, isSlidingLeaf, joinMinSpan, livingCorridorPair, neighborOnSegment, neighborsAcrossDoor, passageSpans, roomBoxFits, roomDoors, roomFits, roomWindows, settleRoom, wallLinks, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom, type UnitRoomKind } from '../layout/unitPlan.ts'
 import type { FurnitureType, Placed, Wall } from '../types.ts'
 import { FURNITURE_LABEL } from '../types.ts'
 import { DEFAULT_SUN, sunAzimuth, sunBands, sunBearingLabel, type SunTime } from '../layout/sunlight.ts'
-import { DimValue, DoorSwing, WindowStroke } from './planMarks.tsx'
+import { DimValue, DoorSwing, SlidingDoor, WindowStroke } from './planMarks.tsx'
 import { usePlanZoom } from './usePlanZoom.ts'
 import type { SectionCut } from '../layout/cad/sectionTypes.ts'
 
@@ -19,6 +19,7 @@ const FURNITURE_FILL: Record<FurnitureType, string> = {
   wardrobe: '#f6f3ec',
   bookshelf: '#c9a36b',
   dresser: '#f0e4d0',
+  tvStand: '#d9c7a6',
   nightstand: '#f7f4ee',
   shower: '#d5e6ee',
   bathtub: '#e7f1f4',
@@ -114,6 +115,7 @@ export function UnitPlan2D({
   onDelete,
   onOpenDoor,
   onDoorSwing,
+  onDoorLeaf,
   onAddDoor,
   onRemoveDoor,
   onToggleWall,
@@ -149,6 +151,7 @@ export function UnitPlan2D({
   onDelete?: (roomId: string) => void
   onOpenDoor?: (roomId: string) => void
   onDoorSwing?: (roomId: string, part: 'hinge' | 'side') => void
+  onDoorLeaf?: (roomId: string, index: number) => void
   onAddDoor?: (roomId: string, place?: { wall: Wall; at: number }) => void
   onRemoveDoor?: (roomId: string, index: number) => void
   onToggleWall?: (roomId: string, neighborId: string, open: boolean) => void
@@ -676,6 +679,23 @@ export function UnitPlan2D({
             ) : null}
           </g>
         ))}
+        {(plan.zones ?? []).map((zone) => (
+          <g key={zone.id} pointerEvents="none">
+            <rect
+              x={X(zone.x)}
+              y={Y(zone.y + zone.d)}
+              width={zone.w * scale}
+              height={zone.d * scale}
+              fill={zone.role === 'dining' ? 'rgba(176, 132, 72, 0.16)' : 'rgba(255,255,255,0.12)'}
+              stroke="#8a6230"
+              strokeWidth={1.25}
+              strokeDasharray="7 5"
+            />
+            <text x={X(zone.x + 12)} y={Y(zone.y + zone.d - 14)} fontSize={12} fill="#6b4a22">
+              {zone.name}
+            </text>
+          </g>
+        ))}
         {shown.map((room) => wallSegments(room, spans).map((segment) => {
           const neighbor = neighborOnSegment(plan.rooms, room, segment)
           return (
@@ -855,8 +875,15 @@ export function UnitPlan2D({
           )}
           {editedRoom?.door && (
             <>
-              <button type="button" onClick={() => onDoorSwing?.(sizeEdit.id, 'hinge')}>경첩 {editedRoom.door.hinge === 'end' ? '끝' : '시작'}</button>
-              <button type="button" onClick={() => onDoorSwing?.(sizeEdit.id, 'side')}>{editedRoom.door.swing === 'out' ? '바깥' : '안쪽'}</button>
+              <button type="button" className="wide" onClick={() => onDoorLeaf?.(sizeEdit.id, 0)}>
+                {isSlidingLeaf(editedRoom.door) ? '여닫이문으로 바꾸기' : '슬라이딩 도어로 바꾸기'}
+              </button>
+              {!isSlidingLeaf(editedRoom.door) && (
+                <>
+                  <button type="button" onClick={() => onDoorSwing?.(sizeEdit.id, 'hinge')}>경첩 {editedRoom.door.hinge === 'end' ? '끝' : '시작'}</button>
+                  <button type="button" onClick={() => onDoorSwing?.(sizeEdit.id, 'side')}>{editedRoom.door.swing === 'out' ? '바깥' : '안쪽'}</button>
+                </>
+              )}
             </>
           )}
           <button
@@ -984,6 +1011,20 @@ export function UnitPlan2D({
             type="button"
             className="wide"
             onClick={() => {
+              onDoorLeaf?.(doorMenu.roomId, doorMenu.index)
+              setDoorMenu(null)
+            }}
+          >
+            {(() => {
+              const room = plan.rooms.find((item) => item.id === doorMenu.roomId)
+              const door = room ? roomDoors(room)[doorMenu.index] : undefined
+              return door && isSlidingLeaf(door) ? '여닫이문으로 바꾸기' : '슬라이딩 도어로 바꾸기'
+            })()}
+          </button>
+          <button
+            type="button"
+            className="wide"
+            onClick={() => {
               onRemoveDoor?.(doorMenu.roomId, doorMenu.index)
               setDoorMenu(null)
             }}
@@ -1051,6 +1092,7 @@ function OpeningShape({
   const x2 = horizontal ? x + opening.width : x
   const y2 = horizontal ? y : y + opening.width
   const swing = kind === 'door' ? doorSwingPoints(room, opening) : null
+  const sliding = kind === 'door' && isSlidingLeaf(opening)
   const span = opening.wall === 'north' || opening.wall === 'south' ? room.w : room.d
   const full = kind === 'window' && opening.sill != null && opening.height != null && isPictureWindow(
     { offset: opening.offset, width: opening.width, sill: opening.sill, height: opening.height },
@@ -1077,14 +1119,17 @@ function OpeningShape({
             onSlide?.(event)
           }}
           onClick={(event) => {
+            if (sliding) return
             event.stopPropagation()
             onFlip?.()
           }}
           onContextMenu={onDoorMenu}
         >
-          <title>끝을 끌면 폭이 바뀝니다. 클릭하면 경첩이 반대쪽으로 바뀝니다. 우클릭하면 이 문을 없앱니다.</title>
-          <line x1={X(swing.hinge.x)} y1={Y(swing.hinge.y)} x2={X(swing.open.x)} y2={Y(swing.open.y)} stroke="transparent" strokeWidth={14} />
-          <DoorSwing hinge={swing.hinge} closed={swing.closed} open={swing.open} X={X} Y={Y} />
+          <title>{sliding ? '끝을 끌면 폭이 바뀝니다. 우클릭하면 여닫이문으로 바꾸거나 없앱니다.' : '끝을 끌면 폭이 바뀝니다. 클릭하면 경첩이 반대쪽으로 바뀝니다. 우클릭하면 슬라이딩 도어로 바꾸거나 없앱니다.'}</title>
+          {!sliding && <line x1={X(swing.hinge.x)} y1={Y(swing.hinge.y)} x2={X(swing.open.x)} y2={Y(swing.open.y)} stroke="transparent" strokeWidth={14} />}
+          {sliding
+            ? <SlidingDoor hinge={swing.hinge} closed={swing.closed} open={swing.open} X={X} Y={Y} />
+            : <DoorSwing hinge={swing.hinge} closed={swing.closed} open={swing.open} X={X} Y={Y} />}
         </g>
       )
   return (

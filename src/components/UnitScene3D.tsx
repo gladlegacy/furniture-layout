@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { NoToneMapping, Plane, Raycaster, Vector2, Vector3, type Object3D, type OrthographicCamera } from 'three'
-import { passageSpans, roomDoors, roomWindows, type OpenSpan, type UnitPlan, type UnitRoom } from '../layout/unitPlan.ts'
+import { isSlidingLeaf, passageSpans, roomDoors, roomWindows, type OpenSpan, type UnitPlan, type UnitRoom } from '../layout/unitPlan.ts'
 import type { FurnitureType, Placed, Wall } from '../types.ts'
 import { DEFAULT_SIZE } from '../types.ts'
 import { ceilingsFromRooms, lightsFromUnitRooms, type SunTime } from '../layout/sunlight.ts'
@@ -40,7 +40,7 @@ type Hole = {
   b: number
   y0: number
   y1: number
-  kind: 'door' | 'window' | 'open'
+  kind: 'door' | 'window' | 'open' | 'sliding'
   hingeEnd?: boolean
   into?: 1 | -1
 }
@@ -142,7 +142,7 @@ function buildPieces(plan: UnitPlan): Piece[] {
           b: (origin + door.offset + door.width) / 100,
           y0: 0,
           y1: DOOR_HEIGHT,
-          kind: 'door',
+          kind: isSlidingLeaf(door) ? 'sliding' : 'door',
           hingeEnd: door.hinge === 'end',
           into: door.swing === 'out' ? (inward === 1 ? -1 : 1) : inward,
         })
@@ -289,6 +289,37 @@ function Solid({
   )
 }
 
+function SlidingLeaf({
+  axis,
+  fixed,
+  from,
+  to,
+  into = 1,
+}: {
+  axis: 'x' | 'z'
+  fixed: number
+  from: number
+  to: number
+  into?: 1 | -1
+}) {
+  const span = to - from
+  const panel = span * 0.58
+  const place = (at: number) => {
+    const position: [number, number, number] = axis === 'x' ? [at, 0, fixed + into * 0.05] : [fixed + into * 0.05, 0, at]
+    return (
+      <group position={position} rotation={axis === 'z' ? [0, Math.PI / 2, 0] : undefined}>
+        <DoorModel width={panel} height={DOOR_HEIGHT} />
+      </group>
+    )
+  }
+  return (
+    <group>
+      {place(from + panel / 2)}
+      {place(to - panel / 2)}
+    </group>
+  )
+}
+
 function DoorLeaf({
   axis,
   fixed,
@@ -338,6 +369,7 @@ function WallPiece({ piece }: { piece: Piece }) {
       {HEIGHT - hole.y1 > 0.03 && <Solid axis={axis} fixed={fixed} from={from} to={to} y0={hole.y1} y1={HEIGHT} color={WALL_PAINT} />}
       {hole.kind === 'window' && <Solid axis={axis} fixed={fixed} from={from} to={to} y0={hole.y0} y1={hole.y1} color={GLASS} glass />}
       {hole.kind === 'door' && <DoorLeaf axis={axis} fixed={fixed} from={from} to={to} hingeEnd={hole.hingeEnd} into={hole.into} />}
+      {hole.kind === 'sliding' && <SlidingLeaf axis={axis} fixed={fixed} from={from} to={to} into={hole.into} />}
     </group>
   )
 }

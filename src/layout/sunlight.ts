@@ -1,5 +1,5 @@
 import type { Opening, Room, Wall } from '../types.ts'
-import { getEdge, inwardNormal, signedArea } from './polygon.ts'
+import { edgeOf, pointInRoom } from './polygon.ts'
 import { roomWindows, type UnitRoom } from './unitPlan.ts'
 
 /** Clock time plus calendar date. Solar position is computed for Seoul. */
@@ -229,13 +229,16 @@ export function lightsFromUnitRooms(rooms: UnitRoom[]): WindowLight[] {
 }
 
 export function lightsFromOpenings(room: Room, openings: Opening[]): WindowLight[] {
-  const ccw = signedArea(room.outline) >= 0
   return openings.flatMap((opening) => {
     if (opening.kind !== 'window') return []
-    const edge = getEdge(room.outline, opening.edge)
+    const edge = edgeOf(room, opening.edge)
     if (!edge) return []
     const t = (opening.offset + opening.width / 2) / (edge.length || 1)
-    const inward = inwardNormal(edge.a, edge.b, ccw)
+    const len = edge.length || 1
+    const left = { x: -edge.dy / len, y: edge.dx / len }
+    const mid = { x: edge.a.x + edge.dx * t, y: edge.a.y + edge.dy * t }
+    const probe = { x: mid.x + left.x * 12, y: mid.y + left.y * 12 }
+    const inward = pointInRoom(probe, room.outline, room.holes ?? []) ? left : { x: -left.x, y: -left.y }
     return [{
       x: (edge.a.x + edge.dx * t) / 100,
       y: (opening.sill + opening.height / 2) / 100,

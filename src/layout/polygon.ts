@@ -205,19 +205,76 @@ export function segmentDistance(a: Point, b: Point, c: Point, d: Point): number 
 export type Quad = [Point, Point, Point, Point]
 
 export function quadInsidePolygon(quad: Quad, outline: Point[]): boolean {
+  return quadInsideRings(quad, [outline])
+}
+
+export function pointInRoom(point: Point, outline: Point[], holes: Point[][] = []): boolean {
+  if (!pointInPolygon(point, outline)) return false
+  for (const hole of holes) {
+    if (hole.length >= 3 && strictlyInside(point, hole)) return false
+  }
+  return true
+}
+
+function strictlyInside(point: Point, ring: Point[]): boolean {
+  for (let index = 0; index < ring.length; index++) {
+    const a = ring[index]!
+    const b = ring[(index + 1) % ring.length]!
+    if (distancePointToSegment(point, a, b) <= 0.35) return false
+  }
+  return pointInPolygon(point, ring)
+}
+
+export function roomArea(outline: Point[], holes: Point[][] = []): number {
+  const outer = Math.abs(signedArea(outline))
+  const voided = holes.reduce((sum, hole) => sum + Math.abs(signedArea(hole)), 0)
+  return Math.max(0, outer - voided)
+}
+
+export function locateEdge(room: { outline: Point[]; holes?: Point[][] }, edge: number): { ring: Point[]; index: number } | null {
+  if (edge < room.outline.length) return { ring: room.outline, index: edge }
+  let base = room.outline.length
+  for (const hole of room.holes ?? []) {
+    if (edge < base + hole.length) return { ring: hole, index: edge - base }
+    base += hole.length
+  }
+  return null
+}
+
+export function edgeOf(room: { outline: Point[]; holes?: Point[][] }, edge: number): Edge | null {
+  const found = locateEdge(room, edge)
+  return found ? getEdge(found.ring, found.index) : null
+}
+
+export function quadInsideRoom(quad: Quad, outline: Point[], holes: Point[][] = []): boolean {
+  for (const point of quad) {
+    if (!pointInRoom(point, outline, holes)) return false
+  }
+  return !quadHitsRings(quad, [outline, ...holes])
+}
+
+function quadInsideRings(quad: Quad, rings: Point[][]): boolean {
+  const outline = rings[0]
+  if (!outline) return false
   for (const point of quad) {
     if (!pointInPolygon(point, outline)) return false
   }
+  return !quadHitsRings(quad, rings)
+}
+
+function quadHitsRings(quad: Quad, rings: Point[][]): boolean {
   for (let i = 0; i < 4; i++) {
     const a = quad[i]!
     const b = quad[(i + 1) % 4]!
-    for (let j = 0; j < outline.length; j++) {
-      const c = outline[j]!
-      const d = outline[(j + 1) % outline.length]!
-      if (properIntersect(a, b, c, d)) return false
+    for (const ring of rings) {
+      for (let j = 0; j < ring.length; j++) {
+        const c = ring[j]!
+        const d = ring[(j + 1) % ring.length]!
+        if (properIntersect(a, b, c, d)) return true
+      }
     }
   }
-  return true
+  return false
 }
 
 function project(quad: Quad, axis: Point): { min: number; max: number } {

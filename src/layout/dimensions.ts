@@ -3,7 +3,7 @@ import type { Point } from '../types.ts'
 export function formatMm(cm: number): string {
   return `${Math.round(cm * 10)}mm`
 }
-import { boundsOf, edgeTitle, getEdge, signedArea } from './polygon.ts'
+import { boundsOf, edgeTitle, getEdge, roomArea, signedArea } from './polygon.ts'
 
 export type EdgeMeasure = {
   index: number
@@ -50,7 +50,7 @@ function project(apex: Point, a: Point, b: Point): Point {
   return { x: a.x + dx * t, y: a.y + dy * t }
 }
 
-export function measureRoom(outline: Point[]): RoomDimensions {
+export function measureRoom(outline: Point[], holes: Point[][] = []): RoomDimensions {
   const box = boundsOf(outline)
   const edges = outline.flatMap((_, index) => {
     const edge = getEdge(outline, index)
@@ -68,7 +68,7 @@ export function measureRoom(outline: Point[]): RoomDimensions {
       b: edge.b,
     }]
   })
-  const area = Math.abs(signedArea(outline))
+  const area = roomArea(outline, holes)
   const rectangle = outline.length === 4
     && edges.every((edge) => edge.run < 1 || edge.rise < 1)
     && Math.abs(area - box.width * box.depth) < 1

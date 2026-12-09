@@ -1,4 +1,4 @@
-import { boundsOf } from '../polygon.ts'
+import { boundsOf, edgeOf, getEdge, pointInRoom } from '../polygon.ts'
 import { doorSwingPoints, passageSpans, planBounds, roomDoors, roomWindows, wallSegments, type UnitOpening, type UnitPlan, type UnitRoom } from '../unitPlan.ts'
 import { CAD_PRESET } from './preset.ts'
 import type { SectionAxis, SectionBehind, SectionCut, SectionHit, SectionSlice } from './sectionTypes.ts'
@@ -147,6 +147,41 @@ function sliceUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>, cu
   return { cut: { ...cut, at }, along0, along1, hits, behind }
 }
 
+function interiorSpans(room: Scene['room'], axis: SectionCut['axis'], at: number): { a: number; b: number }[] {
+  const events: number[] = []
+  const rings = [room.outline, ...(room.holes ?? [])]
+  for (const ring of rings) {
+    for (let index = 0; index < ring.length; index++) {
+      const a = ring[index]!
+      const b = ring[(index + 1) % ring.length]!
+      if (axis === 'h') {
+        if (Math.abs(a.y - b.y) <= 1) continue
+        if ((at - a.y) * (at - b.y) > 1) continue
+        const t = (at - a.y) / (b.y - a.y || 1)
+        if (t < -0.02 || t > 1.02) continue
+        events.push(a.x + (b.x - a.x) * t)
+      } else {
+        if (Math.abs(a.x - b.x) <= 1) continue
+        if ((at - a.x) * (at - b.x) > 1) continue
+        const t = (at - a.x) / (b.x - a.x || 1)
+        if (t < -0.02 || t > 1.02) continue
+        events.push(a.y + (b.y - a.y) * t)
+      }
+    }
+  }
+  const marks = [...events].sort((a, b) => a - b).filter((value, index, all) => index === 0 || Math.abs(value - all[index - 1]!) > 0.8)
+  const spans: { a: number; b: number }[] = []
+  for (let index = 0; index < marks.length - 1; index++) {
+    const a = marks[index]!
+    const b = marks[index + 1]!
+    if (b - a < 2) continue
+    const mid = (a + b) / 2
+    const point = axis === 'h' ? { x: mid, y: at } : { x: at, y: mid }
+    if (pointInRoom(point, room.outline, room.holes ?? [])) spans.push({ a, b })
+  }
+  return spans
+}
+
 function sliceScene(scene: Scene, placed: Placed[], cut: SectionCut): SectionSlice {
   const box = boundsOf(scene.room.outline)
   const along1 = (cut.axis === 'h' ? box.maxX - box.minX : box.maxY - box.minY) * MM
@@ -156,19 +191,25 @@ function sliceScene(scene: Scene, placed: Placed[], cut: SectionCut): SectionSli
     const span = cut.axis === 'h' ? box.maxX - box.minX : box.maxY - box.minY
     return (cut.look >= 0 ? raw : span - raw) * MM
   }
-  const hits: SectionHit[] = [
-    { kind: 'space', along0: 0, along1, name: '방', roomKind: 'living', drop: 0 },
-  ]
-  const outline = scene.room.outline
-  for (let i = 0; i < outline.length; i++) {
-    const a = outline[i]!
-    const b = outline[(i + 1) % outline.length]!
-    const hit = wallHit({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }, cut.axis, at, alongOf, true)
-    if (hit) hits.push(hit)
+  const hits: SectionHit[] = []
+  for (const span of interiorSpans(scene.room, cut.axis, at)) {
+    const a = alongOf(cut.axis === 'h' ? span.a : at, cut.axis === 'h' ? at : span.a)
+    const b = alongOf(cut.axis === 'h' ? span.b : at, cut.axis === 'h' ? at : span.b)
+    hits.push({ kind: 'space', along0: Math.min(a, b), along1: Math.max(a, b), name: '방', roomKind: 'living', drop: 0 })
+  }
+  const rings = [scene.room.outline, ...(scene.room.holes ?? [])]
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i++) {
+      const edge = getEdge(ring, i)
+      if (!edge) continue
+      const hit = wallHit({ x1: edge.a.x, y1: edge.a.y, x2: edge.b.x, y2: edge.b.y }, cut.axis, at, alongOf, true)
+      if (hit) hits.push(hit)
+    }
   }
   for (const opening of scene.openings) {
-    const edge = outline[opening.edge]
-    const next = outline[(opening.edge + 1) % outline.length]
+    const host = edgeOf(scene.room, opening.edge)
+    const edge = host?.a
+    const next = host?.b
     if (!edge || !next) continue
     const horizontal = Math.abs(edge.y - next.y) < TOUCH
     const wallAlong = horizontal ? edge.y : edge.x

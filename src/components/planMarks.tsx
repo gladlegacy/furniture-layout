@@ -108,6 +108,47 @@ export function WindowStroke({
   )
 }
 
+export function SlidingDoor({
+  hinge,
+  closed,
+  open,
+  X,
+  Y,
+}: {
+  hinge: { x: number; y: number }
+  closed: { x: number; y: number }
+  open: { x: number; y: number }
+  X: (value: number) => number
+  Y: (value: number) => number
+}) {
+  const dx = closed.x - hinge.x
+  const dy = closed.y - hinge.y
+  const span = Math.hypot(dx, dy) || 1
+  const tx = dx / span
+  const ty = dy / span
+  const ix = open.x - hinge.x
+  const iy = open.y - hinge.y
+  const inward = Math.hypot(ix, iy) || 1
+  const nx = ix / inward
+  const ny = iy / inward
+  const rail = (start: number, length: number, inset: number) => {
+    const ox = nx * inset
+    const oy = ny * inset
+    const a = { x: hinge.x + tx * start + ox, y: hinge.y + ty * start + oy }
+    const b = { x: hinge.x + tx * (start + length) + ox, y: hinge.y + ty * (start + length) + oy }
+    return <line x1={X(a.x)} y1={Y(a.y)} x2={X(b.x)} y2={Y(b.y)} stroke="#1c1c1c" strokeWidth={1.8} />
+  }
+  const leaf = span * 0.58
+  return (
+    <g>
+      <line x1={X(hinge.x)} y1={Y(hinge.y)} x2={X(closed.x)} y2={Y(closed.y)} stroke="transparent" strokeWidth={22} />
+      <line x1={X(hinge.x)} y1={Y(hinge.y)} x2={X(closed.x)} y2={Y(closed.y)} stroke="#f4ecdf" strokeWidth={8} />
+      {rail(0, leaf, -2.2)}
+      {rail(span - leaf, leaf, 2.2)}
+    </g>
+  )
+}
+
 export function DoorSwing({
   hinge,
   closed,

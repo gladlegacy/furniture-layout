@@ -31,6 +31,7 @@ export type UnitOpening = {
   width: number
   hinge?: 'start' | 'end'
   swing?: 'in' | 'out'
+  leaf?: 'swing' | 'sliding'
 }
 
 export type UnitWindow = UnitOpening & { sill: number; height: number }
@@ -61,12 +62,23 @@ export type OpenSpan = {
   to: number
 }
 
+export type UnitZone = {
+  id: string
+  role: 'living' | 'dining' | 'kitchen'
+  name: string
+  x: number
+  y: number
+  w: number
+  d: number
+}
+
 export type UnitPlan = {
   id: string
   label: string
   note: string
   rooms: UnitRoom[]
   passages?: UnitPassage[]
+  zones?: UnitZone[]
 }
 
 export type UnitResult = {
@@ -745,6 +757,13 @@ function turnOpening<T extends UnitOpening>(opening: T, entrance: Wall, span: nu
   return { ...opening, wall, offset: Math.max(0, span - opening.offset - opening.width) }
 }
 
+function orientRect<T extends { x: number; y: number; w: number; d: number }>(box: T, entrance: Wall, width: number, depth: number): T {
+  if (entrance === 'north') return box
+  if (entrance === 'south') return { ...box, y: depth - box.y - box.d }
+  if (entrance === 'east') return { ...box, x: box.y, y: depth - box.x - box.w, w: box.d, d: box.w }
+  return { ...box, x: width - box.y - box.d, y: box.x, w: box.d, d: box.w }
+}
+
 function orientFromNorth(room: UnitRoom, entrance: Wall, width: number, depth: number): UnitRoom {
   const door = room.door ? turnOpening(room.door, entrance, wallSpan(room, room.door.wall)) : null
   const extraDoors = room.extraDoors?.map((opening) => turnOpening(opening, entrance, wallSpan(room, opening.wall)))
@@ -811,7 +830,11 @@ export function generateUnitPlans(program: UnitProgram): UnitResult {
     const source = keepNative ? built : scaleUnitPlan(built, genW, genD)
     if (!source) return []
     if (keepNative) return [source]
-    return [{ ...source, rooms: source.rooms.map((room) => orientFromNorth(room, entrance, width, depth)) }]
+    return [{
+      ...source,
+      rooms: source.rooms.map((room) => orientFromNorth(room, entrance, width, depth)),
+      zones: source.zones?.map((zone) => orientRect(zone, entrance, width, depth)),
+    }]
   })
   if (plans.length === 0) {
     void limitsFor
@@ -1306,6 +1329,13 @@ function furniturePiece(room: UnitRoom, type: FurnitureType): Furniture | null {
   const stock = DEFAULT_SIZE[type]
   let width = stock.width
   let depth = stock.depth
+  let height = stock.height
+  if (room.kind === 'living' && type === 'table') {
+    width = 140
+    depth = 80
+    height = 74
+  }
+  if (room.kind === 'living' && type === 'sofa') width = Math.min(210, Math.max(160, Math.min(room.w, room.d) - 80))
   if (!pieceFits(room, width, depth)) {
     const limitW = room.w - 36
     const limitD = room.d - 36
@@ -1316,14 +1346,18 @@ function furniturePiece(room: UnitRoom, type: FurnitureType): Furniture | null {
     depth = Math.max(30, Math.round(depth * Math.min(scale, 1)))
     if (!pieceFits(room, width, depth)) return null
   }
-  return { id: uid(type), type, width, depth, height: stock.height }
+  return { id: uid(type), type, width, depth, height }
 }
 
 function furnitureTypes(room: UnitRoom): FurnitureType[] {
   const area = room.w * room.d
-  if (room.kind === 'bedroom') return area >= 140000 ? ['bed', 'nightstand', 'wardrobe', 'desk', 'chair'] : ['bed', 'nightstand', 'wardrobe']
-  if (room.kind === 'living') return room.name.includes('주방') ? ['sofa', 'table', 'chair'] : ['sofa', 'table']
-  if (room.kind === 'kitchen') return ['table', 'chair']
+  if (room.kind === 'bedroom') {
+    if (room.id === 'master' || room.name.includes('안방')) return ['bed', 'nightstand', 'wardrobe', 'dresser']
+    if (room.name.includes('침실') || room.name.includes('작은')) return ['desk', 'chair', 'wardrobe']
+    return area >= 140000 ? ['bed', 'nightstand', 'wardrobe', 'desk', 'chair'] : ['bed', 'nightstand', 'wardrobe']
+  }
+  if (room.kind === 'living') return ['sofa', 'tvStand', 'table', 'chair', 'chair', 'chair', 'chair']
+  if (room.kind === 'kitchen') return ['sink', 'table', 'chair']
   if (room.kind === 'bathroom') return ['toilet', 'sink', 'shower', 'bathtub']
   if (room.kind === 'entrance') return ['shoeCabinet']
   if (room.kind === 'dress') return ['wardrobe', 'dresser']
@@ -1336,7 +1370,72 @@ export function roomWindows(room: UnitRoom): UnitWindow[] {
   return [room.window, ...(room.extraWindows ?? [])].filter((opening): opening is UnitWindow => opening !== null)
 }
 
-export function sceneFromUnitRoom(room: UnitRoom): Scene {
+const PASSAGE_CLEAR = 80
+
+function clipKeep(rect: { x: number; y: number; w: number; d: number }, room: UnitRoom) {
+  const x = Math.max(0, rect.x)
+  const y = Math.max(0, rect.y)
+  const x2 = Math.min(room.w, rect.x + rect.w)
+  const y2 = Math.min(room.d, rect.y + rect.d)
+  if (x2 - x < 8 || y2 - y < 8) return null
+  return { x, y, w: x2 - x, d: y2 - y }
+}
+
+export function roomKeepOut(plan: UnitPlan, room: UnitRoom): { x: number; y: number; w: number; d: number }[] {
+  const masks: { x: number; y: number; w: number; d: number }[] = []
+  const push = (rect: { x: number; y: number; w: number; d: number }) => {
+    const clipped = clipKeep(rect, room)
+    if (clipped) masks.push(clipped)
+  }
+  for (const opening of roomDoors(room)) {
+    const swing = doorSwingPoints(room, opening)
+    if (isSlidingLeaf(opening)) {
+      const ix = swing.open.x - swing.hinge.x
+      const iy = swing.open.y - swing.hinge.y
+      const span = Math.hypot(ix, iy) || 1
+      const nx = (ix / span) * 12
+      const ny = (iy / span) * 12
+      const xs = [swing.hinge.x, swing.closed.x, swing.hinge.x + nx, swing.closed.x + nx]
+      const ys = [swing.hinge.y, swing.closed.y, swing.hinge.y + ny, swing.closed.y + ny]
+      const minX = Math.min(...xs)
+      const minY = Math.min(...ys)
+      push({ x: minX - room.x, y: minY - room.y, w: Math.max(...xs) - minX, d: Math.max(...ys) - minY })
+      continue
+    }
+    const xs = [swing.hinge.x, swing.closed.x, swing.open.x]
+    const ys = [swing.hinge.y, swing.closed.y, swing.open.y]
+    const minX = Math.min(...xs)
+    const minY = Math.min(...ys)
+    push({ x: minX - room.x, y: minY - room.y, w: Math.max(...xs) - minX, d: Math.max(...ys) - minY })
+  }
+  for (const other of plan.rooms) {
+    if (other.id === room.id) continue
+    const linked = (plan.passages ?? []).some((item) => (item.a === room.id && item.b === other.id) || (item.a === other.id && item.b === room.id))
+    if (!linked) continue
+    const span = sharedSpan(room, other)
+    if (!span) continue
+    if (span.axis === 'x') {
+      const north = room.y + room.d / 2 > span.at
+      push({
+        x: span.from - room.x,
+        y: north ? span.at - room.y : span.at - PASSAGE_CLEAR - room.y,
+        w: span.to - span.from,
+        d: PASSAGE_CLEAR,
+      })
+    } else {
+      const east = room.x + room.w / 2 > span.at
+      push({
+        x: east ? span.at - room.x : span.at - PASSAGE_CLEAR - room.x,
+        y: span.from - room.y,
+        w: PASSAGE_CLEAR,
+        d: span.to - span.from,
+      })
+    }
+  }
+  return masks
+}
+
+export function sceneFromUnitRoom(room: UnitRoom, plan?: UnitPlan): Scene {
   const openings = []
   for (const door of roomDoors(room)) openings.push(edgeOpening('door', door, room.w, room.d, 0, 200))
   for (const window of roomWindows(room)) openings.push(edgeOpening('window', window, room.w, room.d, window.sill, window.height))
@@ -1344,10 +1443,12 @@ export function sceneFromUnitRoom(room: UnitRoom): Scene {
     const piece = furniturePiece(room, type)
     return piece ? [piece] : []
   })
+  const keepOut = plan ? roomKeepOut(plan, room) : undefined
   return {
     room: { height: 250, outline: rectangleOutline(room.w, room.d) },
     openings,
     furniture,
+    keepOut: keepOut && keepOut.length > 0 ? keepOut : undefined,
   }
 }
 
@@ -1469,6 +1570,27 @@ function withoutOpening(room: UnitRoom, span: OpenSpan, dropDoor: boolean): Unit
 
 export function roomDoors(room: UnitRoom): UnitOpening[] {
   return [room.door, ...(room.extraDoors ?? [])].filter((opening): opening is UnitOpening => opening !== null)
+}
+
+export function isSlidingLeaf(opening: { leaf?: 'swing' | 'sliding'; width: number }): boolean {
+  if (opening.leaf === 'sliding') return true
+  if (opening.leaf === 'swing') return false
+  return opening.width >= 150
+}
+
+export function toggleDoorLeaf(rooms: UnitRoom[], roomId: string, index: number): UnitRoom[] | null {
+  const room = rooms.find((item) => item.id === roomId)
+  if (!room) return null
+  const doors = roomDoors(room)
+  const current = doors[index]
+  if (!current) return null
+  const next = { ...current, leaf: isSlidingLeaf(current) ? 'swing' as const : 'sliding' as const }
+  const all = doors.map((door, doorIndex) => (doorIndex === index ? next : door))
+  return rooms.map((item) => (
+    item.id === room.id
+      ? { ...item, door: all[0] ?? null, extraDoors: all.length > 1 ? all.slice(1) : undefined }
+      : item
+  ))
 }
 
 export function wallLinks(rooms: UnitRoom[], passages: UnitPassage[], room: UnitRoom): { id: string; name: string; open: boolean }[] {

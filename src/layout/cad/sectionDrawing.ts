@@ -5,6 +5,7 @@ import { DEFAULT_SECTION_SPEC, roofLevelOf, sectionLabel, type SectionCut, type 
 import { buildTitleBlock } from './titleBlock.ts'
 import { boundsOf } from '../polygon.ts'
 import { planBounds } from '../unitPlan.ts'
+import { clippedSectionCut } from './cutMarks.ts'
 import type { CadDocument, CadHatch, CadSource, CadStroke, CadText, CadWall } from './types.ts'
 import type { CadDimension } from './types.ts'
 import type { CadPoint } from './coordinates.ts'
@@ -499,44 +500,59 @@ function drawKeyMap(
     }
   }
   const look = cut.look >= 0 ? 1 : -1
-  if (cut.axis === 'h') {
-    const y = sy(cut.at)
-    const x0 = sx(minX)
-    const x1 = sx(minX + width)
-    acc.texts.push(label('keymap-mark-a', x0 - 160, y + 40, cut.mark, 160))
-    acc.texts.push(label('keymap-mark-b', x1 + 40, y + 40, `${cut.mark}'`, 160))
-    for (const x of [x0, x1]) {
-      acc.fixtures.push({
-        layer: 'A-SECT-STR',
-        kind: 'polyline',
-        closed: true,
-        points: [
-          { x, y: y + look * 160 },
-          { x: x - 70, y: y + look * 40 },
-          { x: x + 70, y: y + look * 40 },
-        ],
-      })
+  const clipped = source.kind === 'unit'
+    ? clippedSectionCut(cut, source.plan.rooms, source.plan.passages ?? [])
+    : null
+  if (clipped && cut.axis === 'h') {
+    const y = sy(clipped.at)
+    for (const span of clipped.spans) {
+      acc.fixtures.push({ layer: 'A-SECT-MARK', kind: 'line', a: { x: sx(span.a), y }, b: { x: sx(span.b), y } })
     }
-  } else {
-    const x = sx(cut.at)
-    const y0 = sy(minY)
-    const y1 = sy(minY + depth)
-    acc.texts.push(label('keymap-mark-a', x - 40, y0 - 80, cut.mark, 160))
-    acc.texts.push(label('keymap-mark-b', x - 40, y1 + 40, `${cut.mark}'`, 160))
-    for (const y of [y0, y1]) {
-      acc.fixtures.push({
-        layer: 'A-SECT-STR',
-        kind: 'polyline',
-        closed: true,
-        points: [
-          { x: x + look * 160, y },
-          { x: x + look * 40, y: y - 70 },
-          { x: x + look * 40, y: y + 70 },
-        ],
-      })
+    acc.fixtures.push({ layer: 'A-SECT-MARK', kind: 'line', a: { x: sx(clipped.startOuter - 18), y }, b: { x: sx(clipped.startOuter - 6), y } })
+    acc.fixtures.push({ layer: 'A-SECT-MARK', kind: 'line', a: { x: sx(clipped.endOuter + 6), y }, b: { x: sx(clipped.endOuter + 18), y } })
+    keymapArrow(acc, sx(clipped.startOuter - 6), y, 'h', look)
+    keymapArrow(acc, sx(clipped.endOuter + 6), y, 'h', look)
+    acc.texts.push(label('keymap-mark-a', sx(clipped.startOuter - 18) - 80, y + 30, cut.mark, 140))
+    acc.texts.push(label('keymap-mark-b', sx(clipped.endOuter + 18) + 16, y + 30, `${cut.mark}'`, 140))
+  } else if (clipped) {
+    const x = sx(clipped.at)
+    for (const span of clipped.spans) {
+      acc.fixtures.push({ layer: 'A-SECT-MARK', kind: 'line', a: { x, y: sy(span.a) }, b: { x, y: sy(span.b) } })
     }
+    acc.fixtures.push({ layer: 'A-SECT-MARK', kind: 'line', a: { x, y: sy(clipped.startOuter - 18) }, b: { x, y: sy(clipped.startOuter - 6) } })
+    acc.fixtures.push({ layer: 'A-SECT-MARK', kind: 'line', a: { x, y: sy(clipped.endOuter + 6) }, b: { x, y: sy(clipped.endOuter + 18) } })
+    keymapArrow(acc, x, sy(clipped.startOuter - 6), 'v', look)
+    keymapArrow(acc, x, sy(clipped.endOuter + 6), 'v', look)
+    acc.texts.push(label('keymap-mark-a', x + 16, sy(clipped.startOuter - 18) - 20, cut.mark, 140))
+    acc.texts.push(label('keymap-mark-b', x + 16, sy(clipped.endOuter + 18) + 8, `${cut.mark}'`, 140))
   }
   return { minX: origin.x, minY: origin.y, maxX: origin.x + frameW, maxY: origin.y + frameH }
+}
+
+function keymapArrow(acc: Acc, x: number, y: number, axis: 'h' | 'v', look: 1 | -1): void {
+  const tip = 90
+  const half = 36
+  acc.fixtures.push(axis === 'h'
+    ? {
+        layer: 'A-SECT-MARK',
+        kind: 'polyline',
+        closed: true,
+        points: [
+          { x, y: y + look * tip },
+          { x: x - half, y: y + look * 16 },
+          { x: x + half, y: y + look * 16 },
+        ],
+      }
+    : {
+        layer: 'A-SECT-MARK',
+        kind: 'polyline',
+        closed: true,
+        points: [
+          { x: x + look * tip, y },
+          { x: x + look * 16, y: y - half },
+          { x: x + look * 16, y: y + half },
+        ],
+      })
 }
 
 function addConc(acc: Acc, x: number, y: number, w: number, h: number, id: string): void {

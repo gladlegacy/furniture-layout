@@ -1,6 +1,6 @@
 import type { Point, Rect, Room } from '../types.ts'
 import { rectsOverlap, STEP } from './geometry.ts'
-import { boundsOf, quadInsidePolygon, signedArea, type Quad } from './polygon.ts'
+import { boundsOf, quadInsideRoom, signedArea, type Quad } from './polygon.ts'
 
 const maskCache = new Map<string, Uint8Array>()
 
@@ -18,11 +18,11 @@ function isAxisRectangle(outline: Point[]): boolean {
 }
 
 function outsideMask(room: Room, cols: number, rows: number, box: ReturnType<typeof boundsOf>): Uint8Array {
-  const key = `${cols}x${rows}:${JSON.stringify(room.outline)}`
+  const key = `${cols}x${rows}:${JSON.stringify(room.outline)}:${JSON.stringify(room.holes ?? [])}`
   const cached = maskCache.get(key)
   if (cached) return cached
   const mask = new Uint8Array(cols * rows)
-  if (!isAxisRectangle(room.outline)) {
+  if (room.holes?.length || !isAxisRectangle(room.outline)) {
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < cols; col++) {
         const x = box.minX + col * STEP
@@ -39,7 +39,7 @@ function outsideMask(room: Room, cols: number, rows: number, box: ReturnType<typ
           { x: x + cellW, y: y + cellD },
           { x, y: y + cellD },
         ]
-        if (!quadInsidePolygon(quad, room.outline)) mask[row * cols + col] = 1
+        if (!quadInsideRoom(quad, room.outline, room.holes ?? [])) mask[row * cols + col] = 1
       }
     }
   }

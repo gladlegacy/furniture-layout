@@ -1,5 +1,5 @@
 import type { Wall } from '../types.ts'
-import type { UnitOpening, UnitPassage, UnitPlan, UnitProgram, UnitRoom, UnitRoomKind, UnitWindow } from './unitPlan.ts'
+import type { UnitOpening, UnitPassage, UnitPlan, UnitProgram, UnitRoom, UnitRoomKind, UnitWindow, UnitZone } from './unitPlan.ts'
 
 function door(wall: Wall, offset: number, width: number, hinge: 'start' | 'end' = 'start', swing: 'in' | 'out' = 'in'): UnitOpening {
   return { wall, offset, width, hinge, swing }
@@ -47,56 +47,59 @@ function pass(a: string, b: string): UnitPassage {
   return { a, b }
 }
 
+function zones(items: UnitZone[]): UnitZone[] {
+  return items
+}
+
 function plate59(openKitchen: boolean): UnitPlan {
   const livingKitchen = openKitchen ? [pass('living', 'kitchen')] : []
   return {
     id: 'kr-59-plate',
     label: '전용 59㎡ 판상형',
-    note: '남측 3베이(침실2·거실·안방)에 직접 채광을 두고, 북측에 현관·공용욕실·주방·다용도실·드레스·부부욕실을 모았습니다. 현관 전이 복도 뒤에서 맞통풍 축이 열립니다.',
-    passages: [pass('entrance', 'hall'), pass('hall', 'hall2'), ...livingKitchen],
+    note: '현관에서 폭 1100mm 복도를 지나면 거실·다이닝·주방이 벽 없이 이어집니다. 침실과 욕실은 복도·거실의 여닫이문으로 나뉩니다.',
+    passages: [pass('entrance', 'hall'), pass('hall', 'living'), ...livingKitchen],
+    zones: zones([
+      { id: 'zone-living', role: 'living', name: '거실', x: 330, y: 30, w: 420, d: 240 },
+      { id: 'zone-dining', role: 'dining', name: '다이닝', x: 340, y: 300, w: 280, d: 180 },
+      { id: 'zone-kitchen', role: 'kitchen', name: '주방', x: 320, y: 520, w: 420, d: 110 },
+    ]),
     rooms: [
-      room('bed-2', 'bedroom', '침실2', 0, 0, 290, 360, {
-        door: door('north', 165, 90, 'end'),
+      room('bed-2', 'bedroom', '침실2', 0, 0, 300, 400, {
+        door: door('north', 40, 90, 'end'),
         window: win('south', 50, 180),
       }),
-      room('living', 'living', '거실', 290, 0, 430, 360, {
-        door: door('north', 135, 90, 'end'),
-        window: win('south', 180, 200),
+      room('living', 'living', '거실', 300, 0, 480, 510, {
+        window: sash('south', 80, 280),
       }),
-      room('master', 'bedroom', '안방', 720, 130, 430, 230, {
-        door: door('west', 50, 90),
-        window: sash('south', 20, 230),
+      room('master', 'bedroom', '안방', 780, 130, 370, 380, {
+        door: door('west', 80, 90),
+        window: sash('east', 40, 180),
       }),
-      room('balcony', 'balcony', '발코니', 720, 0, 270, 130, {
-        window: win('south', 40, 190),
+      room('balcony', 'balcony', '발코니', 780, 0, 220, 130, {
+        window: win('south', 20, 170),
       }),
-      room('refuge', 'refuge', '대피공간', 990, 0, 160, 130, {
+      room('refuge', 'refuge', '대피공간', 1000, 0, 150, 130, {
         door: door('west', 20, 90),
-        window: win('south', 40, 80),
+        window: win('south', 30, 80),
       }),
-      room('entrance', 'entrance', '현관', 0, 360, 150, 280, {
+      room('hall', 'corridor', '복도', 0, 400, 300, 110),
+      room('entrance', 'entrance', '현관', 0, 510, 150, 130, {
         door: door('north', 25, 100),
       }),
-      room('hall', 'corridor', '복도', 150, 360, 110, 280),
-      room('bath', 'bathroom', '공용욕실', 260, 360, 150, 280, {
-        door: door('west', 40, 75),
-        window: win('north', 45, 60),
+      room('bath', 'bathroom', '공용욕실', 150, 510, 150, 130, {
+        door: door('south', 30, 75),
+        window: win('north', 40, 60),
       }),
-      room('hall2', 'corridor', '복도', 410, 360, 110, 280),
-      room('kitchen', 'kitchen', '주방', 520, 360, 230, 280, {
-        door: door('west', 50, 90),
-        window: win('north', 35, 160),
+      room('kitchen', 'kitchen', '주방', 300, 510, 480, 130, {
+        door: openKitchen ? null : door('south', 160, 90),
+        window: win('north', 140, 200),
       }),
-      room('utility', 'utility', '다용도실', 750, 360, 130, 280, {
-        door: door('west', 70, 150),
-        window: win('north', 25, 80),
+      room('dress', 'dress', '드레스룸', 780, 510, 200, 130, {
+        door: door('south', 40, 80),
       }),
-      room('dress', 'dress', '드레스룸', 880, 360, 120, 280, {
-        door: door('south', 20, 80),
-      }),
-      room('ensuite', 'bathroom', '부부욕실', 1000, 360, 150, 280, {
+      room('ensuite', 'bathroom', '부부욕실', 980, 510, 170, 130, {
         door: door('south', 40, 75),
-        window: win('north', 45, 60),
+        window: win('north', 50, 60),
       }),
     ],
   }
@@ -104,72 +107,79 @@ function plate59(openKitchen: boolean): UnitPlan {
 
 function plate84(openKitchen: boolean): UnitPlan {
   const livingKitchen = openKitchen ? [pass('living', 'kitchen')] : []
-  const livingDoor = openKitchen ? undefined : door('north', 80, 90, 'end')
   return {
     id: 'kr-84-plate',
     label: '전용 84㎡ 4-Bay 판상형',
-    note: '남측 전면에 침실3·침실2·거실·안방을 4베이로 두고, 북측에 현관·공용욕실·주방·다용도실·드레스·부부욕실을 붙였습니다. 거실과 주방 창이 맞통풍 축을 이룹니다.',
-    passages: [pass('entrance', 'hall'), pass('hall', 'hall2'), ...livingKitchen],
+    note: '남측 4베이 뒤로 폭 1100mm 복도가 침실 문을 받고, 복도 끝에서 거실·다이닝·주방이 칸막이 없이 열립니다. 안방과 욕실은 여닫이문으로 분리됩니다.',
+    passages: [pass('entrance', 'hall'), pass('hall', 'living'), ...livingKitchen],
+    zones: zones([
+      { id: 'zone-living', role: 'living', name: '거실', x: 580, y: 40, w: 360, d: 260 },
+      { id: 'zone-dining', role: 'dining', name: '다이닝', x: 590, y: 340, w: 240, d: 200 },
+      { id: 'zone-kitchen', role: 'kitchen', name: '주방', x: 560, y: 570, w: 280, d: 180 },
+    ]),
     rooms: [
-      room('bed-3', 'bedroom', '침실3', 0, 0, 270, 430, {
-        door: door('north', 165, 90, 'end'),
-        window: win('south', 45, 180),
+      room('bed-3', 'bedroom', '침실3', 0, 0, 280, 450, {
+        door: door('north', 40, 90, 'end'),
+        window: win('south', 40, 180),
       }),
-      room('bed-2', 'bedroom', '침실2', 270, 0, 280, 430, {
-        door: door('north', 175, 90, 'end'),
-        window: win('south', 50, 180),
+      room('bed-2', 'bedroom', '침실2', 280, 0, 270, 450, {
+        door: door('north', 30, 90, 'end'),
+        window: win('south', 40, 180),
       }),
-      room('living', 'living', '거실', 550, 0, 400, 430, {
-        door: livingDoor ?? null,
-        window: win('south', 40, 240),
+      room('living', 'living', '거실', 550, 0, 430, 560, {
+        window: sash('south', 70, 280),
       }),
-      room('master', 'bedroom', '안방', 950, 140, 360, 290, {
-        door: door('west', 60, 90),
-        window: sash('south', 20, 190),
-      }),
-      room('balcony', 'balcony', '발코니', 950, 0, 210, 140, {
-        window: win('south', 20, 170),
-      }),
-      room('refuge', 'refuge', '대피공간', 1160, 0, 150, 140, {
-        door: door('west', 25, 90),
-        window: win('south', 35, 80),
-      }),
-      room('entrance', 'entrance', '현관', 0, 430, 150, 330, {
-        door: door('north', 25, 100),
-      }),
-      room('hall', 'corridor', '복도', 150, 430, 130, 330),
-      room('bath', 'bathroom', '공용욕실', 280, 430, 150, 330, {
-        door: door('west', 50, 75),
-        window: win('north', 45, 60),
-      }),
-      room('hall2', 'corridor', '복도', 430, 430, 120, 330),
-      room('kitchen', 'kitchen', '주방', 550, 430, 250, 330, {
+      room('master', 'bedroom', '안방', 980, 130, 330, 300, {
         door: door('west', 40, 90),
-        window: win('north', 50, 160),
+        window: sash('east', 40, 160),
       }),
-      room('utility', 'utility', '다용도실', 800, 430, 150, 330, {
-        door: door('west', 90, 150),
-        window: win('north', 35, 80),
+      room('balcony', 'balcony', '발코니', 980, 0, 180, 130, {
+        window: win('south', 15, 150),
       }),
-      room('dress', 'dress', '드레스룸', 950, 430, 210, 330, {
-        door: door('south', 60, 80),
+      room('refuge', 'refuge', '대피공간', 1160, 0, 150, 130, {
+        door: door('west', 20, 90),
+        window: win('south', 30, 80),
+      }),
+      room('hall', 'corridor', '복도', 0, 450, 550, 110),
+      room('entrance', 'entrance', '현관', 0, 560, 170, 200, {
+        door: door('north', 30, 100),
+      }),
+      room('bath', 'bathroom', '공용욕실', 170, 560, 180, 200, {
+        door: door('south', 40, 75),
+        window: win('north', 50, 60),
+      }),
+      room('kitchen', 'kitchen', '주방', 350, 560, 500, 200, {
+        door: openKitchen ? null : door('south', 180, 90),
+        window: win('north', 270, 200),
+      }),
+      room('utility', 'utility', '다용도실', 850, 560, 130, 200, {
+        door: door('west', 20, 90),
+        window: win('north', 20, 80),
+      }),
+      room('dress', 'dress', '드레스룸', 980, 430, 180, 330, {
+        door: door('south', 40, 80),
       }),
       room('ensuite', 'bathroom', '부부욕실', 1160, 430, 150, 330, {
-        door: door('south', 35, 75),
-        window: win('north', 45, 60),
+        door: door('south', 40, 75),
+        window: win('north', 40, 60),
       }),
     ],
   }
 }
 
 function tower84(openKitchen: boolean): UnitPlan {
-  const livingKitchen = openKitchen ? [pass('living', 'kitchen')] : []
-  const kitchenDoor = openKitchen ? undefined : door('east', 80, 90)
+  const livingKitchen = openKitchen ? [pass('hall', 'kitchen'), pass('living', 'kitchen')] : []
+  const kitchenDoor = openKitchen ? null : door('east', 80, 90)
   return {
     id: 'kr-84-tower',
     label: '전용 84㎡ 타워형 B',
-    note: '남·동 2면 개방 코너 거실을 중심으로 L자 복도가 이어지고, 복도 서측에 침실2·3과 공용욕실, 거실 안쪽에 안방·드레스·부부욕실이 모입니다.',
+    note: '폭 1200mm L자 복도를 따라 침실로 들어가고, 복도 끝 주방에서 다이닝·코너 거실이 벽 없이 이어집니다. 안방과 욕실은 여닫이문으로 분리됩니다.',
     passages: [pass('entrance', 'hall-wing'), pass('hall-wing', 'hall'), pass('hall', 'hall-east'), ...livingKitchen],
+    zones: zones([
+      { id: 'zone-living', role: 'living', name: '거실', x: 980, y: 40, w: 240, d: 360 },
+      { id: 'zone-dining', role: 'dining', name: '다이닝', x: 730, y: 40, w: 220, d: 280 },
+      { id: 'zone-kitchen', role: 'kitchen', name: '주방', x: 440, y: 20, w: 240, d: 280 },
+    ]),
     rooms: [
       room('bed-2', 'bedroom', '침실2', 0, 0, 300, 330, {
         door: door('east', 80, 90),
@@ -189,7 +199,7 @@ function tower84(openKitchen: boolean): UnitPlan {
       room('hall-wing', 'corridor', '복도', 180, 610, 120, 370),
       room('hall', 'corridor', '복도', 300, 0, 120, 980),
       room('kitchen', 'kitchen', '주방', 420, 0, 280, 330, {
-        door: door('west', 80, 90),
+        door: openKitchen ? null : door('west', 80, 90),
         extraDoors: kitchenDoor ? [kitchenDoor] : undefined,
         window: win('south', 40, 180),
       }),
@@ -201,14 +211,14 @@ function tower84(openKitchen: boolean): UnitPlan {
         window: win('south', 80, 320),
         extraWindows: [win('east', 80, 280)],
       }),
-      room('hall-east', 'corridor', '복도', 420, 450, 180, 530),
-      room('master', 'bedroom', '안방', 600, 450, 360, 310, {
-        door: door('south', 80, 90),
-        window: sash('east', 40, 220),
+      room('hall-east', 'corridor', '복도', 420, 450, 120, 530),
+      room('master', 'bedroom', '안방', 540, 450, 420, 310, {
+        door: door('south', 200, 90),
+        window: sash('east', 40, 180),
       }),
-      room('ensuite', 'bathroom', '부부욕실', 600, 760, 150, 220, {
-        door: door('south', 35, 75),
-        window: win('north', 45, 60),
+      room('ensuite', 'bathroom', '부부욕실', 540, 760, 210, 220, {
+        door: door('south', 50, 75),
+        window: win('north', 60, 60),
       }),
       room('dress', 'dress', '드레스룸', 750, 760, 210, 220, {
         door: door('south', 50, 80),
@@ -292,9 +302,27 @@ function tooTight(rooms: UnitRoom[]): boolean {
   })
 }
 
+function scaleBox(box: { x: number; y: number; w: number; d: number }, xs: Map<number, number>, ys: Map<number, number>) {
+  const x = xs.get(Math.round(box.x))
+  const y = ys.get(Math.round(box.y))
+  const x2 = xs.get(Math.round(box.x + box.w))
+  const y2 = ys.get(Math.round(box.y + box.d))
+  if (x == null || y == null || x2 == null || y2 == null) return null
+  const w = x2 - x
+  const d = y2 - y
+  if (w < 8 || d < 8) return null
+  return { x, y, w, d }
+}
+
 export function scaleUnitPlan(plan: UnitPlan, width: number, depth: number): UnitPlan | null {
-  const xs = plan.rooms.flatMap((room) => [room.x, room.x + room.w])
-  const ys = plan.rooms.flatMap((room) => [room.y, room.y + room.d])
+  const xs = [
+    ...plan.rooms.flatMap((room) => [room.x, room.x + room.w]),
+    ...(plan.zones ?? []).flatMap((zone) => [zone.x, zone.x + zone.w]),
+  ]
+  const ys = [
+    ...plan.rooms.flatMap((room) => [room.y, room.y + room.d]),
+    ...(plan.zones ?? []).flatMap((zone) => [zone.y, zone.y + zone.d]),
+  ]
   const nativeW = Math.max(...xs)
   const nativeD = Math.max(...ys)
   if (nativeW === width && nativeD === depth) return plan
@@ -304,5 +332,9 @@ export function scaleUnitPlan(plan: UnitPlan, width: number, depth: number): Uni
   if (rooms.some((room) => room === null)) return null
   const scaled = rooms as UnitRoom[]
   if (tooTight(scaled)) return null
-  return { ...plan, rooms: scaled }
+  const zones = (plan.zones ?? []).flatMap((zone) => {
+    const next = scaleBox(zone, xMap, yMap)
+    return next ? [{ ...zone, ...next }] : []
+  })
+  return { ...plan, rooms: scaled, zones }
 }

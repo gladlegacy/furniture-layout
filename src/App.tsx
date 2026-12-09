@@ -7,7 +7,7 @@ import { useHistory } from './components/useHistory.ts'
 import { RoomScene3D } from './components/RoomScene3D.tsx'
 import { UnitWorkspace } from './components/UnitWorkspace.tsx'
 import { addInventory, loadInventory, renameInventory, writeInventory, type InventoryEntry } from './inventory.ts'
-import { validate } from './layout/generate.ts'
+import { placementWhy, validate } from './layout/generate.ts'
 import { turnPlaced } from './layout/geometry.ts'
 import { largestEmpty } from './layout/openArea.ts'
 import { toggleSceneWindow } from './layout/pictureWindow.ts'
@@ -17,7 +17,7 @@ import { cadFileName, downloadDwg } from './layout/cad/download.ts'
 import { copyScene, createSample } from './sample.ts'
 import { DEFAULT_SUN, type SunTime } from './layout/sunlight.ts'
 import type { Scene } from './types.ts'
-import { GOAL_CRITERIA, GOAL_LABEL, uid } from './types.ts'
+import { GOAL_CRITERIA, GOAL_LABEL, GOAL_WHY, uid } from './types.ts'
 
 function sceneKey(scene: Scene): string {
   return JSON.stringify(scene)
@@ -140,7 +140,16 @@ export default function App() {
     setPinned(shown.map((item) => {
       if (item.id !== id) return item
       const open = largestEmpty(scene.room, placed)
-      return { ...item, result: { ...item.result, placed, openAreaCm2: open.area, openRect: open.rect } }
+      return {
+        ...item,
+        result: {
+          ...item.result,
+          placed,
+          openAreaCm2: open.area,
+          openRect: open.rect,
+          why: placementWhy(item.result.goal, placed, scene, open.area / 10000),
+        },
+      }
     }))
   }
 
@@ -202,6 +211,7 @@ export default function App() {
               detail: item.result.ok ? formatArea(item.result.openAreaCm2) : '배치 불가',
               note: choiceNote(item.choice, item.result.placed.map((piece) => piece.type), item.result.message),
               criteria: GOAL_CRITERIA[item.choice.goal],
+              why: item.result.why || (item.result.ok ? placementWhy(item.choice.goal, item.result.placed, scene, item.result.openAreaCm2 / 10000) : GOAL_WHY[item.choice.goal]),
               selected: item.id === activeLayout?.id,
             }))}
             onSelectLayout={setLayoutId}
@@ -288,6 +298,7 @@ export default function App() {
               <FloorPlan2D
                 room={draft.room}
                 openings={draft.openings}
+                keepOut={scene.keepOut}
                 layout={sameOutline ? activeLayout?.result ?? null : null}
                 sunWay={sunWay}
                 tool={tool}

@@ -1,4 +1,5 @@
-import { beside, blocksWindow, doorQuads, furnitureAnchor, furnitureQuad, isValid, makePlaced, resizePlaced, turnPlaced } from './geometry.ts'
+import { furnishUnitPlan } from './apartmentFurnish.ts'
+import { beside, blocksWindow, doorQuads, furnitureAnchor, furnitureQuad, isValid, makePlaced, rectsOverlap, resizePlaced, turnPlaced } from './geometry.ts'
 import { nextWindowSize } from './pictureWindow.ts'
 import { buildLayouts, sceneForChoice } from './roomLayouts.ts'
 import { generateAll, solve, validate } from './generate.ts'
@@ -7,13 +8,15 @@ import { DwgReader } from '@node-projects/acad-ts'
 import { buildPlanSectionSet, buildSectionDocument, cadFileName, defaultSectionCut, dimSumMm, extractSectionSlice, exportSceneData, invertScreenY, planSectionCuts, serializeForCad, toCadCoordinates, toCadCoordinatesFromScreen, toCadScale, writeDwg, writeDxf } from './cad/index.ts'
 import { lightsFromOpenings, minutesOfDay, parseSunClock, sunAtMinutes, sunBands, sunPosition, windowFacesSun } from './sunlight.ts'
 import { setEdgeLength } from './shapeEdit.ts'
-import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, DEFAULT_PROGRAM, doorSwingPoints, generateUnitPlans, isServiceSpace, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openLivingCorridorWalls, openSharedWall, openSpaceRatio, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, sceneFromUnitRoom, settleRoom, sharedSpan, splitLivingKitchen, wallLinks, type UnitRoom } from './unitPlan.ts'
+import { addRoomDoor, addRoomDoorAt, addUnitSpace, attachToWall, blankJoinPlan, closeSharedWall, DEFAULT_PROGRAM, doorSwingPoints, generateUnitPlans, isServiceSpace, isSlidingLeaf, moveRoom, neighborOnSegment, neighborsAcrossDoor, openDoorway, openLivingCorridorWalls, openSharedWall, openSpaceRatio, passageSpans, removeRoomDoor, removeRoomDoorAt, resizeJoinedRoom, resizePlanSpan, resizeRoomBox, roomDoors, roomFits, roomKeepOut, sceneFromUnitRoom, settleRoom, sharedSpan, splitLivingKitchen, toggleDoorLeaf, wallLinks, type UnitRoom } from './unitPlan.ts'
 import { largestEmpty } from './openArea.ts'
-import { boundsOf, rectangleOutline, slideOpening } from './polygon.ts'
+import { boundsOf, quadInsideRoom, rectangleOutline, roomArea, slideOpening, type Quad } from './polygon.ts'
+import { buildShape, shapeScene } from './planShapes.ts'
 import { cleanRing } from './cad/cleanGeometry.ts'
+import { clippedSectionCut } from './cad/cutMarks.ts'
 import { createSample } from '../sample.ts'
 import { backEdge } from './geometry.ts'
-import { GOAL_CRITERIA, GOALS, type Scene } from '../types.ts'
+import { GOAL_CRITERIA, GOAL_WHY, GOALS, type Scene } from '../types.ts'
 import { quadsOverlap } from './polygon.ts'
 
 function assert(condition: boolean, message: string): void {
@@ -51,6 +54,7 @@ for (const result of results) {
 }
 
 assert(GOALS.every((goal) => GOAL_CRITERIA[goal].length > 20), '선정 기준 문구')
+assert(GOALS.every((goal) => GOAL_WHY[goal].length > 20), '배치 심리 문구')
 assert(cleanRing([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]).length === 4, '연속 더미 점 제거')
 assert(cleanRing([{ x: 0, y: 0 }]).length === 0, '한 점은 외곽선이 아님')
 
@@ -62,11 +66,13 @@ for (const result of results) {
 const sleep = results.find((result) => result.goal === 'sleep')!
 const bed = sleep.placed.find((item) => item.type === 'bed')!
 assert(backEdge(bed, sample.room) !== null, '수면 침대 머리맡')
+assert(sleep.why.includes('이완') || sleep.why.includes('영역'), '수면 배치 이유')
 
 const study = results.find((result) => result.goal === 'study')!
 const desk = study.placed.find((item) => item.type === 'desk')!
 const chair = study.placed.find((item) => item.type === 'chair')!
 assert(beside(desk, chair, 30), '공부 의자')
+assert(study.why.includes('집중') || study.why.includes('자연광'), '공부 배치 이유')
 
 const tall: Scene = createSample()
 tall.furniture = tall.furniture.map((item) => (item.type === 'wardrobe' ? { ...item, height: 300 } : item))
@@ -158,9 +164,23 @@ for (const plan of unit.plans) {
   const openToKitchen = (plan.passages ?? []).some((item) => (item.a === living.id && item.b === kitchen.id) || (item.a === kitchen.id && item.b === living.id))
   assert(openToKitchen, `${plan.label} 거실·주방 개방`)
   for (const hall of plan.rooms.filter((room) => room.kind === 'corridor')) {
-    if (!sharedSpan(living, hall)) continue
-    const open = (plan.passages ?? []).some((item) => (item.a === living.id && item.b === hall.id) || (item.a === hall.id && item.b === living.id))
-    assert(!open, `${plan.label} 전이 복도`)
+    const span = Math.min(hall.w, hall.d)
+    assert(span >= 100 && span <= 120, `${plan.label} 복도 폭 ${span}`)
+  }
+  const ldkOpen = plan.rooms.some((hall) => {
+    if (hall.kind !== 'corridor') return false
+    return plan.rooms.some((other) => {
+      if (other.kind !== 'living' && other.kind !== 'kitchen') return false
+      if (!sharedSpan(hall, other)) return false
+      return (plan.passages ?? []).some((item) => (item.a === hall.id && item.b === other.id) || (item.a === other.id && item.b === hall.id))
+    })
+  })
+  assert(ldkOpen, `${plan.label} 복도에서 LDK로 열림`)
+  const roles = new Set((plan.zones ?? []).map((zone) => zone.role))
+  assert(roles.has('living') && roles.has('dining') && roles.has('kitchen'), `${plan.label} LDK 존`)
+  for (const bed of plan.rooms.filter((room) => room.kind === 'bedroom')) {
+    const linked = neighborsAcrossDoor(plan.rooms, bed)
+    assert(linked.some((other) => other.kind === 'corridor' || other.kind === 'living'), `${plan.label} ${bed.name} 문`)
   }
   const habitable = plan.rooms.filter((room) => !isServiceSpace(room.kind) && room.kind !== 'entrance' && room.kind !== 'corridor' && room.kind !== 'dress')
   const service = plan.rooms.filter((room) => isServiceSpace(room.kind))
@@ -194,6 +214,26 @@ const kitchenWin1 = kitchenWin0 + (plateKitchen.window?.width ?? 0)
 assert(Math.min(livingWin1, kitchenWin1) - Math.max(livingWin0, kitchenWin0) > 80, '맞통풍 축')
 const plateMaster = plate.rooms.find((room) => room.id === 'master')!
 assert((plateMaster.window?.sill ?? 90) === 0, '안방 분합창')
+const furnished = furnishUnitPlan(plate)
+const livePlaced = furnished[plateLiving.id] ?? []
+const liveSofa = livePlaced.find((item) => item.type === 'sofa')
+const liveTv = livePlaced.find((item) => item.type === 'tvStand')
+if (!liveSofa || !liveTv) throw new Error('거실 소파와 거실장')
+const viewGap = Math.max(liveTv.x - (liveSofa.x + liveSofa.w), liveSofa.x - (liveTv.x + liveTv.w))
+assert(viewGap >= 160, `시청 거리 ${viewGap}`)
+assert(livePlaced.some((item) => item.type === 'table'), '다이닝 식탁')
+for (const item of livePlaced) {
+  for (const mask of roomKeepOut(plate, plateLiving)) assert(!rectsOverlap(item, mask), `거실 동선 ${item.type}`)
+}
+assert((furnished[plateMaster.id] ?? []).some((item) => item.type === 'bed'), '안방 침대')
+assert((furnished[plateMaster.id] ?? []).some((item) => item.type === 'wardrobe' || item.type === 'dresser'), '안방 수납')
+const smallBed = plate.rooms.find((room) => room.id === 'bed-2')!
+const smallPlaced = furnished[smallBed.id] ?? []
+const smallDesk = smallPlaced.find((item) => item.type === 'desk')
+const smallStore = smallPlaced.find((item) => item.type === 'wardrobe')
+if (!smallDesk || !smallPlaced.some((item) => item.type === 'chair')) throw new Error('작은방 책상')
+if (!smallStore || smallDesk.y + smallDesk.d / 2 >= smallStore.y + smallStore.d / 2) throw new Error('작은방은 창가 책상, 안쪽 수납')
+assert((furnished[plateKitchen.id] ?? []).some((item) => item.type === 'sink'), '주방 싱크')
 const turned = generateUnitPlans({ ...DEFAULT_PROGRAM, width: 1180, depth: 775, entrance: 'east' })
 const turnedEntrance = turned.plans[0]?.rooms.find((room) => room.kind === 'entrance')
 assert(turnedEntrance !== undefined && Math.abs(turnedEntrance.x + turnedEntrance.w - 1180) <= 2, '현관이 동쪽에 붙음')
@@ -292,6 +332,19 @@ assert(leaf.hinge.x === 40 && leaf.open.y === 90, '문은 시작 경첩에서 �
 const otherHinge = doorSwingPoints({ x: 0, y: 0, w: 400, d: 300 }, { wall: 'south', offset: 40, width: 90, hinge: 'end' })
 assert(otherHinge.hinge.x === 130 && otherHinge.open.y === 90, '경첩을 끝으로 옮김')
 const outward = doorSwingPoints({ x: 0, y: 0, w: 400, d: 300 }, { wall: 'south', offset: 40, width: 90, swing: 'out' })
+const swingRoom: UnitRoom = { id: 'slide-room', kind: 'bedroom', name: '방', x: 0, y: 0, w: 320, d: 280, door: { wall: 'south', offset: 40, width: 90 }, window: null }
+assert(!isSlidingLeaf(swingRoom.door!), '기본 문은 여닫이')
+const slidRooms = toggleDoorLeaf([swingRoom], 'slide-room', 0)
+assert(slidRooms?.[0]?.door?.leaf === 'sliding' && isSlidingLeaf(slidRooms[0].door), '슬라이딩 도어로 바꿈')
+const swungRooms = toggleDoorLeaf(slidRooms!, 'slide-room', 0)
+assert(swungRooms?.[0]?.door?.leaf === 'swing' && !isSlidingLeaf(swungRooms[0].door), '여닫이문으로 되돌림')
+assert(isSlidingLeaf({ width: 160 }), '넓은 문은 미닫이')
+const slideCad = serializeForCad({
+  kind: 'unit',
+  plan: { id: 'slide-plan', label: '미닫이', note: '', rooms: slidRooms! },
+})
+assert(slideCad.doors.some((door) => door.sliding && door.tag.startsWith('SD')), '슬라이딩 도어 CAD')
+assert(writeDxf(slideCad).split('A-DOOR-SWING').length === 2, '슬라이딩 도어에는 개폐 호가 없음')
 assert(outward.open.y === -90, '문을 바깥으로 열음')
 const addedDoor = addRoomDoor([joinedLiving, kitchen], [], joinedLiving.id)
 assert(addedDoor !== null && roomDoors(addedDoor.find((room) => room.id === 'living')!).length === 2, '문을 하나 더 넣음')
@@ -451,6 +504,24 @@ assert(typeof cad.doors[0]?.startAngle === 'number' && cad.doors[0]?.endAngle !=
 const unitCad = serializeForCad({ kind: 'unit', plan: generateUnitPlans(DEFAULT_PROGRAM).plans[0]! })
 assert(unitCad.walls.length > 0 && unitCad.texts.some((item) => item.kind === 'space'), '평면 시안 CAD')
 assert(unitCad.fixtures.some((item) => item.layer === 'A-COL'), '기둥')
+const ellPlan = {
+  id: 'ell-test',
+  label: 'ㄱ자',
+  note: '',
+  rooms: [
+    { id: 'living', kind: 'living' as const, name: '거실', x: 0, y: 0, w: 400, d: 200, door: null, window: null },
+    { id: 'bed', kind: 'bedroom' as const, name: '침실', x: 0, y: 200, w: 200, d: 200, door: null, window: null },
+  ],
+}
+const ellCad = serializeForCad({ kind: 'unit', plan: ellPlan })
+const ghost = toCadScale(400) - 200
+assert(
+  !ellCad.fixtures.some(
+    (item) => item.layer === 'A-COL' && item.points?.some((point) => Math.abs(point.x - ghost) < 2 && Math.abs(point.y - ghost) < 2),
+  ),
+  'ㄱ자 빈 모서리에는 기둥이 없음',
+)
+assert(ellCad.fixtures.filter((item) => item.layer === 'A-COL').length === 3, 'ㄱ자 실 모서리 기둥만 남김')
 assert(unitCad.walls.some((wall) => wall.kind === 'partition'), '비내력벽')
 assert(unitCad.fixtures.some((item) => item.content === 'PD' || item.content === 'AD' || item.layer === 'A-SHAFT'), 'PD/AD')
 assert(unitCad.fixtures.some((item) => item.layer === 'A-FIXT'), '위생기구')
@@ -547,7 +618,39 @@ const sectionVport = [...(sectionRead.vPorts ?? [])][0]
 assert(sectionEntities > 40, '단면 DWG 모형공간 객체')
 assert(sectionRead.header?.showModelSpace === true, '단면 DWG는 모형 공간에서 열림')
 assert(!!sectionVport && sectionVport.viewHeight > 1000, '단면 DWG 화면이 단면 전체를 봄')
+const clippedCut = clippedSectionCut(sectionCut, unitPlan.rooms, unitPlan.passages ?? [])
+if (!clippedCut || clippedCut.spans.length < 1) throw new Error('절단선은 열린 구간에만')
+const passageGap = (at: number) => (unitPlan.passages ?? []).some((passage) => {
+  const a = unitPlan.rooms.find((room) => room.id === passage.a)
+  const b = unitPlan.rooms.find((room) => room.id === passage.b)
+  if (!a || !b) return false
+  if (sectionCut.axis === 'h') {
+    const left = a.x <= b.x ? a : b
+    const right = left === a ? b : a
+    return Math.abs(left.x + left.w - right.x) < 4
+      && at >= left.x + left.w - 6 && at <= right.x + 6
+      && sectionCut.at > Math.max(left.y, right.y) + 4
+      && sectionCut.at < Math.min(left.y + left.d, right.y + right.d) - 4
+  }
+  const south = a.y <= b.y ? a : b
+  const north = south === a ? b : a
+  return Math.abs(south.y + south.d - north.y) < 4
+    && at >= south.y + south.d - 6 && at <= north.y + 6
+    && sectionCut.at > Math.max(south.x, north.x) + 4
+    && sectionCut.at < Math.min(south.x + south.w, north.x + north.w) - 4
+})
+const inOpen = (at: number) => unitPlan.rooms.some((room) => sectionCut.axis === 'h'
+  ? at > room.x + 4 && at < room.x + room.w - 4 && sectionCut.at > room.y + 4 && sectionCut.at < room.y + room.d - 4
+  : at > room.y + 4 && at < room.y + room.d - 4 && sectionCut.at > room.x + 4 && sectionCut.at < room.x + room.w - 4) || passageGap(at)
+for (const span of clippedCut.spans) {
+  for (let at = span.a; at <= span.b; at += 2) {
+    if (!inOpen(at)) throw new Error('절단선이 벽체를 통과')
+  }
+}
+assert(clippedCut.spans[0]!.a - clippedCut.startOuter > 15, '절단선이 외벽 바깥에서 끊김')
 const setCad = buildPlanSectionSet(sectionSource, sectionCuts, undefined, '시안')
+assert(setCad.fixtures.some((item) => item.layer === 'A-SECT-MARK' && item.kind === 'line'), '평면도 절단선')
+assert(!writeDxf(setCad).includes('\nPOINT\n'), '평단면도 더미 POINT 없음')
 assert(setCad.texts.some((item) => item.content.includes('① 평면도')), '평단면도 평면도 표제')
 assert(setCad.texts.some((item) => item.content.includes('A-A')), '평단면도 가로 단면')
 assert(setCad.texts.some((item) => item.content.includes('B-B')), '평단면도 세로 단면')
@@ -575,4 +678,57 @@ assert(hTitles.length >= 2 && vTitles.length >= 2, '가로·세로 단면이 각
 assert(Math.abs(hTitles[0]!.y - hTitles[1]!.y) < 800, '가로 단면도는 같은 줄')
 assert(Math.abs(vTitles[0]!.y - vTitles[1]!.y) < 800, '세로 단면도는 같은 줄')
 assert(Math.abs(hTitles[0]!.y - vTitles[0]!.y) > 2000, '가로와 세로 단면도는 다른 줄')
+
+const lBuilt = buildShape({ kind: 'l', width: 520, depth: 420, notchW: 220, notchD: 180, flip: false })
+assert(Math.abs(roomArea(lBuilt.outline, lBuilt.holes) - (520 * 420 - 220 * 180)) < 1, 'ㄱ자 유효 면적')
+const notch: Quad = [
+  { x: 320, y: 260 },
+  { x: 500, y: 260 },
+  { x: 500, y: 400 },
+  { x: 320, y: 400 },
+]
+assert(!quadInsideRoom(notch, lBuilt.outline, lBuilt.holes), 'ㄱ자 꺾임 밖에는 가구가 없음')
+assert(lBuilt.keepOut.every((zone) => zone.w >= 90 && zone.d >= 90), 'ㄱ자 환승 동선 900mm')
+
+const uBuilt = buildShape({ kind: 'u', width: 560, depth: 400, wing: 150, courtD: 180 })
+assert(Math.abs(roomArea(uBuilt.outline) - (560 * 400 - (560 - 300) * 180)) < 1, 'ㄷ자 유효 면적')
+assert(uBuilt.keepOut.some((zone) => zone.d >= 60 || zone.w >= 60), 'ㄷ자 통행 600mm')
+
+const courtBuilt = buildShape({ kind: 'courtyard', width: 600, depth: 480, holeW: 240, holeD: 180 })
+assert(Math.abs(roomArea(courtBuilt.outline, courtBuilt.holes) - (600 * 480 - 240 * 180)) < 1, 'ㅁ자 유효 면적')
+const voidQuad: Quad = [
+  { x: 220, y: 190 },
+  { x: 360, y: 190 },
+  { x: 360, y: 300 },
+  { x: 220, y: 300 },
+]
+assert(!quadInsideRoom(voidQuad, courtBuilt.outline, courtBuilt.holes), '중정 안에는 가구가 없음')
+const courtScene = shapeScene(createSample(), courtBuilt.shape)
+const courtCad = serializeForCad({ kind: 'furniture', scene: courtScene, placed: [] })
+assert(courtCad.walls.some((wall) => wall.id === 'outer-ring' && wall.vertices.length >= 4), '외곽 닫힌 윤곽')
+assert(courtCad.walls.some((wall) => wall.id.startsWith('inner-ring') && wall.vertices.length >= 4), '중정 닫힌 윤곽')
+const courtDxf = writeDxf(courtCad)
+assert(courtDxf.split('LWPOLYLINE').length >= 3, '외곽과 중정 LWPOLYLINE')
+assert(courtDxf.includes('\n1800\n') && courtDxf.includes('\n1500\n'), '중정 좌표 mm')
+const courtCut = { id: 'cut-A', mark: 'A', axis: 'h' as const, at: 240, look: 1 as const }
+const courtSlice = extractSectionSlice({ kind: 'furniture', scene: courtScene, placed: [] }, courtCut)
+const courtSpaces = courtSlice.hits.filter((hit) => hit.kind === 'space')
+const covers = (cm: number) => courtSpaces.some((hit) => hit.kind === 'space' && hit.along0 < cm * 10 && hit.along1 > cm * 10)
+assert(courtSpaces.length >= 2 && covers(90) && !covers(300) && covers(510), '단면이 중정에서 끊김')
+assert(courtSlice.hits.filter((hit) => hit.kind === 'wall').length >= 4, '단면의 외벽과 중정 벽')
+
+const courtLive = buildShape({ kind: 'courtyard', width: 760, depth: 640, holeW: 240, holeD: 200 })
+for (const built of [lBuilt, uBuilt, courtLive]) {
+  const shaped = shapeScene(createSample(), built.shape)
+  const laid = generateAll(shaped)
+  assert(laid.every((result) => result.ok), `${built.shape.kind} 배치 ${laid.find((result) => !result.ok)?.message ?? ''}`)
+  for (const result of laid) {
+    for (const item of result.placed) {
+      assert(quadInsideRoom(furnitureQuad(item), shaped.room.outline, shaped.room.holes ?? []), `${built.shape.kind} ${result.goal} ${item.type}가 바닥 밖`)
+      for (const zone of shaped.keepOut ?? []) {
+        assert(!rectsOverlap(item, zone), `${built.shape.kind} ${result.goal} 동선 침범 ${item.type}`)
+      }
+    }
+  }
+}
 console.log('selfCheck ok')

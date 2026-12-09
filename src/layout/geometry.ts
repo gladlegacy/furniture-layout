@@ -3,12 +3,14 @@ import { ROTATIONS } from '../types.ts'
 import {
   boundsOf,
   distancePointToSegment,
+  edgeOf,
   getEdge,
   inwardNormal,
   pointAt,
   pointInPolygon,
+  pointInRoom,
   properIntersect,
-  quadInsidePolygon,
+  quadInsideRoom,
   quadsOverlap,
   segmentDistance,
   signedArea,
@@ -181,14 +183,22 @@ export function backEdge(placed: Placed, room: Room): number | null {
   return best?.index ?? null
 }
 
+export function roomInward(room: Room, edge: { a: Point; b: Point; dx: number; dy: number; length: number }): Point {
+  const len = edge.length || 1
+  const left = { x: -edge.dy / len, y: edge.dx / len }
+  const mid = { x: (edge.a.x + edge.b.x) / 2, y: (edge.a.y + edge.b.y) / 2 }
+  const probe = { x: mid.x + left.x * 12, y: mid.y + left.y * 12 }
+  if (pointInRoom(probe, room.outline, room.holes ?? [])) return left
+  return { x: -left.x, y: -left.y }
+}
+
 export function doorQuads(room: Room, openings: Opening[]): Quad[] {
-  const ccw = signedArea(room.outline) >= 0
   const quads: Quad[] = []
   for (const opening of openings) {
     if (opening.kind !== 'door') continue
-    const edge = getEdge(room.outline, opening.edge)
+    const edge = edgeOf(room, opening.edge)
     if (!edge || opening.width <= 0) continue
-    const inward = inwardNormal(edge.a, edge.b, ccw)
+    const inward = roomInward(room, edge)
     const p0 = pointAt(edge, opening.offset)
     const p1 = pointAt(edge, opening.offset + opening.width)
     quads.push([
@@ -202,7 +212,7 @@ export function doorQuads(room: Room, openings: Opening[]): Quad[] {
 }
 
 function openingSegment(room: Room, opening: Opening): { a: Point; b: Point } | null {
-  const edge = getEdge(room.outline, opening.edge)
+  const edge = edgeOf(room, opening.edge)
   if (!edge) return null
   return { a: pointAt(edge, opening.offset), b: pointAt(edge, opening.offset + opening.width) }
 }
@@ -249,7 +259,7 @@ function intervalOnEdge(rect: Rect, edge: Edge): { min: number; max: number } {
 export function blocksWindow(placed: Placed, room: Room, windows: Opening[]): boolean {
   for (const win of windows) {
     if (placed.h <= win.sill + 0.01) continue
-    const edge = getEdge(room.outline, win.edge)
+    const edge = edgeOf(room, win.edge)
     const segment = openingSegment(room, win)
     if (!edge || !segment) continue
     const along = intervalOnEdge(placed, edge)
@@ -266,7 +276,40 @@ export function isInside(placed: Rect, room: Room): boolean {
     { x: placed.x + placed.w, y: placed.y + placed.d },
     { x: placed.x, y: placed.y + placed.d },
   ]
-  return quadInsidePolygon(quad, room.outline)
+  return quadInsideRoom(quad, room.outline, room.holes ?? [])
+}
+
+const WINDOW_WALK = 60
+
+function windowWalkQuads(room: Room, windows: Opening[]): Quad[] {
+  const quads: Quad[] = []
+  for (const opening of windows) {
+    if (opening.kind !== 'window' || opening.sill > 1 || opening.height < 180) continue
+    const edge = edgeOf(room, opening.edge)
+    if (!edge || opening.width <= 0) continue
+    const inward = roomInward(room, edge)
+    const p0 = pointAt(edge, opening.offset)
+    const p1 = pointAt(edge, opening.offset + opening.width)
+    quads.push([
+      p0,
+      p1,
+      { x: p1.x + inward.x * WINDOW_WALK, y: p1.y + inward.y * WINDOW_WALK },
+      { x: p0.x + inward.x * WINDOW_WALK, y: p0.y + inward.y * WINDOW_WALK },
+    ])
+  }
+  return quads
+}
+
+export function clearanceQuads(room: Room, openings: Opening[], keepOut: Rect[] = []): Quad[] {
+  return [
+    ...doorQuads(room, openings),
+    ...keepOut.map((zone) => [
+      { x: zone.x, y: zone.y },
+      { x: zone.x + zone.w, y: zone.y },
+      { x: zone.x + zone.w, y: zone.y + zone.d },
+      { x: zone.x, y: zone.y + zone.d },
+    ] as Quad),
+  ]
 }
 
 export function isValid(
@@ -275,15 +318,22 @@ export function isValid(
   doors: Quad[],
   windows: Opening[],
   existing: Placed[],
+  keepOut: Rect[] = [],
 ): boolean {
   if (placed.h > room.height + 0.01) return false
   const quad = furnitureQuad(placed)
-  if (!quadInsidePolygon(quad, room.outline)) return false
+  if (!quadInsideRoom(quad, room.outline, room.holes ?? [])) return false
   for (const other of existing) {
     if (quadsOverlap(quad, furnitureQuad(other))) return false
   }
   for (const door of doors) {
     if (quadsOverlap(quad, door)) return false
+  }
+  for (const zone of keepOut) {
+    if (rectsOverlap(placed, zone)) return false
+  }
+  for (const band of windowWalkQuads(room, windows)) {
+    if (quadsOverlap(quad, band)) return false
   }
   if (blocksWindow(placed, room, windows)) return false
   return true
@@ -291,10 +341,13 @@ export function isValid(
 
 export function isFlush(placed: Rect, room: Room): boolean {
   let best = Infinity
-  for (let index = 0; index < room.outline.length; index++) {
-    const edge = getEdge(room.outline, index)
-    if (!edge) continue
-    best = Math.min(best, distRectToSegment(placed, edge.a, edge.b))
+  const rings = [room.outline, ...(room.holes ?? [])]
+  for (const ring of rings) {
+    for (let index = 0; index < ring.length; index++) {
+      const edge = getEdge(ring, index)
+      if (!edge) continue
+      best = Math.min(best, distRectToSegment(placed, edge.a, edge.b))
+    }
   }
   return best <= 0.6
 }
@@ -333,6 +386,28 @@ export function wallCandidates(room: Room, w: number, d: number): Array<{ x: num
   for (const y of ys) {
     add(box.minX, y)
     add(round2(box.maxX - w), y)
+  }
+  const rings = [room.outline, ...(room.holes ?? [])]
+  for (const ring of rings) {
+    for (let index = 0; index < ring.length; index++) {
+      const edge = getEdge(ring, index)
+      if (!edge || edge.length < Math.min(w, d)) continue
+      const inward = roomInward(room, edge)
+      const along = Math.max(w, d)
+      if (edge.length < along) continue
+      const steps = Math.max(1, Math.floor(edge.length / STEP))
+      for (let step = 0; step <= steps; step++) {
+        const t = Math.min(edge.length - 1, step * STEP)
+        const origin = pointAt(edge, t)
+        if (Math.abs(inward.y) > 0.8) {
+          const y = inward.y > 0 ? origin.y : round2(origin.y - d)
+          add(round2(origin.x), y)
+        } else if (Math.abs(inward.x) > 0.8) {
+          const x = inward.x > 0 ? origin.x : round2(origin.x - w)
+          add(x, round2(origin.y))
+        }
+      }
+    }
   }
   return out
 }
@@ -447,8 +522,8 @@ export function centrality(rect: Rect, room: Room): number {
   return Math.max(0, 1 - Math.max(dx, dy))
 }
 
-export function spanOverlap(rect: Rect, opening: Opening, outline: Room['outline']): boolean {
-  const edge = getEdge(outline, opening.edge)
+export function spanOverlap(rect: Rect, opening: Opening, room: Room): boolean {
+  const edge = edgeOf(room, opening.edge)
   if (!edge) return false
   const along = intervalOnEdge(rect, edge)
   return rangesOverlap(along.min, along.max, opening.offset, opening.offset + opening.width)

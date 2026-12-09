@@ -1,6 +1,6 @@
 import { FURNITURE_LABEL, type Opening, type Placed, type Point, type Scene } from '../../types.ts'
-import { boundsOf, getEdge, inwardNormal, pointAt, signedArea } from '../polygon.ts'
-import { doorSwingPoints, passageSpans, roomDoors, roomWindows, wallSegments, type UnitPlan, type UnitRoom } from '../unitPlan.ts'
+import { boundsOf, edgeOf, getEdge, pointAt, pointInRoom, signedArea } from '../polygon.ts'
+import { doorSwingPoints, isSlidingLeaf, passageSpans, roomDoors, roomWindows, wallSegments, type UnitPlan, type UnitRoom } from '../unitPlan.ts'
 import { cadAngleDeg, MM_PER_APP_UNIT, toCadCoordinates, toCadScale } from './coordinates.ts'
 import { CAD_PRESET, cadLayerOf, formatArchCm, presetLayers } from './preset.ts'
 import { buildGridAnnotation, columnMarks } from './grid.ts'
@@ -29,9 +29,17 @@ function buildScene(scene: Scene, placed: Placed[], title?: string): CadDocument
     if (!edge) return
     segs.push({ x1: edge.a.x, y1: edge.a.y, x2: edge.b.x, y2: edge.b.y, kind: 'structure' })
   })
-  const openings = scene.openings.map((opening, index) => openingOnEdge(outline, opening, ccw, index))
+  const holes = scene.room.holes ?? []
+  for (const hole of holes) {
+    hole.forEach((_, index) => {
+      const edge = getEdge(hole, index)
+      if (!edge) return
+      segs.push({ x1: edge.a.x, y1: edge.a.y, x2: edge.b.x, y2: edge.b.y, kind: 'structure' })
+    })
+  }
+  const openings = scene.openings.map((opening, index) => openingOnEdge(scene.room, opening, ccw, index))
   const rooms = [{ name: '방', kind: 'living', x: bounds.minX, y: bounds.minY, w: bounds.width, d: bounds.depth, wet: false }]
-  return finish(
+  const doc = finish(
     segs,
     openings,
     placed.filter((item) => item.type !== 'toilet' && item.type !== 'sink' && item.type !== 'shower' && item.type !== 'bathtub').map((item, index) => furnitureOf(item, item.id || `furn-${index}`)),
@@ -42,6 +50,26 @@ function buildScene(scene: Scene, placed: Placed[], title?: string): CadDocument
     title?.trim() || '가구 배치 평면도',
     false,
   )
+  doc.walls.push(closedRing('outer-ring', outline))
+  holes.forEach((hole, index) => doc.walls.push(closedRing(`inner-ring-${index}`, hole)))
+  return doc
+}
+
+function closedRing(id: string, ring: Point[]): CadWall {
+  const vertices = ring.map((point) => toCadCoordinates(point))
+  const first = vertices[0] ?? { x: 0, y: 0 }
+  const next = vertices[1] ?? first
+  return {
+    id,
+    layer: cadLayerOf('structure'),
+    kind: 'structure',
+    x1: first.x,
+    y1: first.y,
+    x2: next.x,
+    y2: next.y,
+    thickness: CAD_PRESET.structureThickness,
+    vertices,
+  }
 }
 
 function buildUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>, title?: string): CadDocument {
@@ -70,7 +98,7 @@ function buildUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>, ti
       const key = `door:${Math.round(swing.hinge.x)}:${Math.round(swing.hinge.y)}:${Math.round(opening.width)}`
       if (seen.has(key)) return
       seen.add(key)
-      const sliding = opening.width >= 150
+      const sliding = isSlidingLeaf(opening)
       const tag = sliding ? `SD${slidingN++}` : `D${doorN++}`
       openings.push({
         kind: sliding ? 'sliding' : 'door',
@@ -126,7 +154,14 @@ function buildUnit(plan: UnitPlan, furnitureByRoom: Record<string, Placed[]>, ti
     fixtures.push(...autoFixtures(room, local))
   })
 
-  return finish(segs, openings, furniture, roomLabels(labels), fixtures, bounds, labels, title?.trim() || '평면 시안')
+  const zoneTexts = (plan.zones ?? []).map((zone, index) => textOf(
+    `zone-${index}`,
+    { x: toCadScale(zone.x + 24), y: toCadScale(zone.y + zone.d - 28) },
+    `${zone.name} ${((zone.w * zone.d) / 10000).toFixed(1)}㎡`,
+    'area',
+    CAD_PRESET.text.sub,
+  ))
+  return finish(segs, openings, furniture, [...roomLabels(labels), ...zoneTexts], fixtures, bounds, labels, title?.trim() || '평면 시안')
 }
 
 type OpeningGeom = {
@@ -157,7 +192,7 @@ function finish(
   const wallsMm = segs.map((seg) => thicken(seg, seg.kind === 'structure' ? CAD_PRESET.structureThickness : CAD_PRESET.partitionThickness, seg.kind))
   const cuts = placedDoors.map(openingCut)
   const cutWalls = wallsMm.flatMap((wall) => cutAabb(wall, cuts))
-  const columns = decorateColumns ? columnMarks(bounds) : { hatches: [], strokes: [] }
+  const columns = decorateColumns ? columnMarks(bounds, rooms) : { hatches: [], strokes: [] }
   const bodies: WallBox[] = [
     ...cutWalls,
     ...columns.hatches.map((col) => ({ x: col.x, y: col.y, w: col.w, d: col.d, kind: 'structure' as const })),
@@ -332,6 +367,10 @@ function doorBlock(opening: OpeningGeom): { door: CadDoor; tag: CadText } {
     tx, ty, nx * inward, ny * inward, frame, thick,
   )
   const leafPoly = rectPoly(hinge.x, hinge.y, nx * inward, ny * inward, tx, ty, opening.width * 10 - frame, leaf)
+  const sliding = opening.kind === 'sliding'
+  const panelSpan = len * 0.58
+  const panelA = rectPoly(hinge.x + nx * inward * 20, hinge.y + ny * inward * 20, tx, ty, nx * inward, ny * inward, panelSpan, 40)
+  const panelB = rectPoly(hinge.x + tx * (len - panelSpan) + nx * inward * 70, hinge.y + ty * (len - panelSpan) + ny * inward * 70, tx, ty, nx * inward, ny * inward, panelSpan, 40)
   const tagAt = { x: at.x + nx * inward * (thick / 2 + 220), y: at.y + ny * inward * (thick / 2 + 220) }
   return {
     door: {
@@ -349,8 +388,9 @@ function doorBlock(opening: OpeningGeom): { door: CadDoor; tag: CadText } {
       hinge,
       closed,
       open,
-      frame: [jamb(0), jamb(len - frame)],
-      leaf: leafPoly,
+      frame: sliding ? [jamb(0), jamb(len - frame), panelB] : [jamb(0), jamb(len - frame)],
+      leaf: sliding ? panelA : leafPoly,
+      sliding,
     },
     tag: textOf(`${opening.tag}-tag`, tagAt, opening.tag, 'tag', CAD_PRESET.text.tag),
   }
@@ -468,7 +508,7 @@ function clearOpenings(
   return openings.map((opening, index) => {
     let next = nudgeJamb(opening, segs, jamb)
     const warnings: CadText[] = [...(next.warnings ?? [])]
-    if (next.kind !== 'window' && swingHits(next, hits, openings, index)) {
+    if (next.kind === 'door' && swingHits(next, hits, openings, index)) {
       next = flipSwing(next)
       if (swingHits(next, hits, openings, index)) {
         const at = toCadCoordinates(midpoint(next.hinge, next.closed))
@@ -605,11 +645,15 @@ function slopeArrows(room: { x: number; y: number; w: number; d: number }, drain
   })
 }
 
-function openingOnEdge(outline: Point[], opening: Opening, ccw: boolean, index: number): OpeningGeom {
-  const edge = getEdge(outline, opening.edge)!
+function openingOnEdge(room: Scene['room'], opening: Opening, _ccw: boolean, index: number): OpeningGeom {
+  const edge = edgeOf(room, opening.edge)!
   const start = pointAt(edge, opening.offset)
   const end = pointAt(edge, opening.offset + opening.width)
-  const inward = inwardNormal(edge.a, edge.b, ccw)
+  const len = edge.length || 1
+  const left = { x: -edge.dy / len, y: edge.dx / len }
+  const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
+  const probe = { x: mid.x + left.x * 12, y: mid.y + left.y * 12 }
+  const inward = pointInRoom(probe, room.outline, room.holes ?? []) ? left : { x: -left.x, y: -left.y }
   const hinge = opening.kind === 'door' ? start : start
   const closed = end
   const open = { x: hinge.x + inward.x * opening.width, y: hinge.y + inward.y * opening.width }

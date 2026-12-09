@@ -438,6 +438,41 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   font-size: 11px;
   letter-spacing: 0.04em;
 }
+.layout-why {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #e4d9c8;
+  background: #f7f1e6;
+}
+.layout-why strong {
+  display: block;
+  margin: 0 0 6px;
+  color: #c45c26;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.layout-why p {
+  margin: 0;
+  color: #5c554c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.layout-why-plan {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #e4d9c8;
+  background: #fffdf8;
+  color: #5c554c;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.layout-why-plan strong {
+  display: block;
+  margin: 0 0 4px;
+  color: #c45c26;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
 .list-row {
   display: flex;
   align-items: center;
@@ -604,28 +639,6 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 
 .stage-actions .primary { flex: none; }
 
-.section-action {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-}
-
-.section-action button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.section-action span {
-  max-width: 280px;
-  color: #8a7f72;
-  font-size: 11px;
-  line-height: 1.35;
-  text-align: right;
-  white-space: normal;
-}
-
 .section-view-title {
   display: flex;
   flex-wrap: wrap;
@@ -758,6 +771,8 @@ button:disabled {
 .editor .row-actions { margin: 8px 0; }
 .editor .seg { width: 100%; display: flex; margin: 8px 0; }
 .editor .seg button { flex: 1; }
+.editor .seg.shape-picks { flex-wrap: wrap; }
+.editor .seg.shape-picks button { flex: 1 1 46%; }
 
 .side-foot {
   position: sticky;

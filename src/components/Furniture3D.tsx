@@ -82,6 +82,18 @@ function Dome({
   )
 }
 
+function TvStand({ w, d, h }: { w: number; d: number; h: number }) {
+  const wood = '#c4a574'
+  const cabinet = Math.max(0.28, h * 0.72)
+  return (
+    <group>
+      <Part position={[0, cabinet / 2, 0]} size={[w, cabinet, d]} color={wood} map={oak} radius={0.012} roughness={0.58} />
+      <Part position={[0, cabinet + 0.012, -d * 0.08]} size={[w * 0.72, 0.02, 0.04]} color="#2a2a2a" radius={0.004} roughness={0.4} />
+      <Part position={[0, cabinet + 0.22, -d * 0.12]} size={[w * 0.62, 0.36, 0.03]} color="#1c1c1c" radius={0.006} roughness={0.35} />
+    </group>
+  )
+}
+
 export function FurnitureModel({ type, w, d, h }: { type: FurnitureType; w: number; d: number; h: number }) {
   if (type === 'bed') return <Bed w={w} d={d} h={h} />
   if (type === 'desk') return <Desk w={w} d={d} h={h} />
@@ -91,6 +103,7 @@ export function FurnitureModel({ type, w, d, h }: { type: FurnitureType; w: numb
   if (type === 'wardrobe') return <Wardrobe w={w} d={d} h={h} />
   if (type === 'bookshelf') return <Shelf w={w} d={d} h={h} />
   if (type === 'dresser') return <Dresser w={w} d={d} h={h} drawers={3} />
+  if (type === 'tvStand') return <TvStand w={w} d={d} h={h} />
   if (type === 'nightstand') return <Dresser w={w} d={d} h={h} drawers={2} />
   if (type === 'shower') return <Shower w={w} d={d} h={h} />
   if (type === 'bathtub') return <Bathtub w={w} d={d} h={h} />

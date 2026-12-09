@@ -6,6 +6,7 @@ import { DEFAULT_SECTION_SPEC, sectionLabel, type SectionCut, type SectionSpec }
 import type { CadDimension, CadDocument, CadDoor, CadFurniture, CadHatch, CadSource, CadStroke, CadText, CadWall, CadWindow } from './types.ts'
 import type { CadPoint } from './coordinates.ts'
 import { boundsFrom } from './cleanGeometry.ts'
+import { sectionCutGraphics } from './cutMarks.ts'
 
 const SHEET_GAP = 12000
 
@@ -23,6 +24,9 @@ export function buildPlanSectionSet(
   if (source.kind !== 'unit') return planDoc
 
   const pair = cutsForSet(source, cuts)
+  const marks = sectionCutGraphics(pair, source.plan.rooms, source.plan.passages ?? [])
+  planDoc.fixtures.push(...marks.strokes)
+  planDoc.texts.push(...marks.texts)
   const figures = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯'
   const sheetOf = (cut: SectionCut, n: number) => {
     const way = cut.axis === 'h' ? '가로' : '세로'

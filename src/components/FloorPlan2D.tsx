@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import type { LayoutResult, Opening, Placed, Point, Room } from '../types.ts'
+import type { LayoutResult, Opening, Placed, Point, Rect, Room } from '../types.ts'
 import { FURNITURE_LABEL } from '../types.ts'
 import type { FurnitureType } from '../types.ts'
 import { formatMm, measureRoom, type EdgeMeasure, type TriangleMeasure } from '../layout/dimensions.ts'
-import { backSegment, doorQuads, furnitureAnchor, furnitureQuad, isValid, resizePlaced } from '../layout/geometry.ts'
+import { backSegment, clearanceQuads, furnitureAnchor, furnitureQuad, isValid, resizePlaced } from '../layout/geometry.ts'
 import { isPictureWindow } from '../layout/pictureWindow.ts'
-import { alongEdge, boundsOf, getEdge, inwardNormal, pointAt, signedArea, slideOpening, snap10, type Bounds } from '../layout/polygon.ts'
+import { alongEdge, boundsOf, edgeOf, inwardNormal, pointAt, signedArea, slideOpening, snap10, type Bounds } from '../layout/polygon.ts'
 import { DEFAULT_SUN, sunAzimuth, sunBands, sunBearingLabel, type SunTime } from '../layout/sunlight.ts'
 import { DimValue, DoorSwing, WindowStroke } from './planMarks.tsx'
 import { usePlanZoom } from './usePlanZoom.ts'
@@ -19,6 +19,7 @@ const FILL: Record<FurnitureType, string> = {
   wardrobe: '#f6f3ec',
   bookshelf: '#c9a36b',
   dresser: '#f0e4d0',
+  tvStand: '#d9c7a6',
   nightstand: '#f7f4ee',
   shower: '#d5e6ee',
   bathtub: '#e7f1f4',
@@ -49,6 +50,7 @@ type FloorPlanProps = {
   onResizeBox?: (width: number, depth: number) => void
   onResizeEdge?: (index: number, length: number) => void
   sunWay?: SunTime
+  keepOut?: Rect[]
 }
 
 type MoveDrag =
@@ -66,6 +68,11 @@ type Frame = {
   scale: number
   width: number
   height: number
+}
+
+function ringPath(ring: Point[], X: (value: number) => number, Y: (value: number) => number): string {
+  if (!ring.length) return ''
+  return `M ${ring.map((point) => `${X(point.x)} ${Y(point.y)}`).join(' L ')} Z`
 }
 
 function frameFor(outline: Point[]): Frame {
@@ -94,7 +101,7 @@ function pointFromClient(svg: SVGSVGElement, clientX: number, clientY: number, f
   return snap ? { x: snap10(x), y: snap10(y) } : { x, y }
 }
 
-export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onMoveVertex, onDeleteVertex, onMoveFurniture, onResizeFurniture, onMoveOpening, onRotateFurniture, onUndo, onRedo, canUndo = false, canRedo = false, onPictureWindow, onResizeBox, onResizeEdge, sunWay = DEFAULT_SUN }: FloorPlanProps) {
+export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onMoveVertex, onDeleteVertex, onMoveFurniture, onResizeFurniture, onMoveOpening, onRotateFurniture, onUndo, onRedo, canUndo = false, canRedo = false, onPictureWindow, onResizeBox, onResizeEdge, sunWay = DEFAULT_SUN, keepOut = [] }: FloorPlanProps) {
   const frameRef = useRef<Frame | null>(null)
   const stopDrag = useRef<(() => void) | null>(null)
   const moveRef = useRef<MoveDrag | null>(null)
@@ -115,10 +122,9 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
   const drawnOpenings = openings.map((opening) => (
     move?.kind === 'opening' && move.id === opening.id ? { ...opening, edge: move.edge, offset: move.offset } : opening
   ))
-  const points = room.outline.map((point) => `${X(point.x)},${Y(point.y)}`).join(' ')
-  const dims = measureRoom(room.outline)
+  const dims = measureRoom(room.outline, room.holes ?? [])
   const ccw = signedArea(room.outline) >= 0
-  const doors = doorQuads(room, openings)
+  const doors = clearanceQuads(room, openings, keepOut)
   const windows = openings.filter((opening) => opening.kind === 'window')
 
   useEffect(() => () => stopDrag.current?.(), [])
@@ -273,7 +279,14 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
           if (point) onInsert?.(point)
         }}
       >
-        <polygon points={points} fill="#f4ecdf" stroke="#1c1c1c" strokeWidth={7} strokeLinejoin="round" />
+        <path
+          d={`${ringPath(room.outline, X, Y)}${(room.holes ?? []).map((hole) => ` ${ringPath(hole, X, Y)}`).join('')}`}
+          fill="#f4ecdf"
+          fillRule="evenodd"
+          stroke="#1c1c1c"
+          strokeWidth={7}
+          strokeLinejoin="round"
+        />
         {layout?.openRect && (
           <rect
             x={X(layout.openRect.x)}
@@ -294,7 +307,7 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
             Y={Y}
             onPointerDown={(event) => {
               const point = pointFromClient(svgRef.current!, event.clientX, event.clientY, frameFor(room.outline), false)
-              const edge = getEdge(room.outline, door.edge)
+              const edge = edgeOf(room, door.edge)
               if (!point || !edge) return
               beginMove(event, { kind: 'opening', id: door.id, grab: alongEdge(edge, point) - door.offset, width: door.width, edge: door.edge, offset: door.offset, moved: false })
             }}
@@ -311,7 +324,7 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
             onPointerDown={(event) => {
               if (event.button !== 0) return
               const point = pointFromClient(svgRef.current!, event.clientX, event.clientY, frameFor(room.outline), false)
-              const edge = getEdge(room.outline, win.edge)
+              const edge = edgeOf(room, win.edge)
               if (!point || !edge) return
               beginMove(event, { kind: 'opening', id: win.id, grab: alongEdge(edge, point) - win.offset, width: win.width, edge: win.edge, offset: win.offset, moved: false })
             }}
@@ -378,6 +391,12 @@ export function FloorPlan2D({ room, openings, layout, tool = null, onInsert, onM
           />
         ))}
       </svg>
+      {layout?.ok && layout.why && (
+        <p className="layout-why-plan">
+          <strong>왜 이렇게 두었나</strong>
+          {layout.why}
+        </p>
+      )}
       {layout && !layout.ok && <p className="problem">{layout.message}</p>}
       {windowMenu && (
         <form
@@ -865,7 +884,7 @@ function FurnitureMark({
 
 function pictureWindowLabel(room: Room, openings: Opening[], id: string): string {
   const win = openings.find((opening) => opening.id === id)
-  const edge = win ? getEdge(room.outline, win.edge) : null
+  const edge = win ? edgeOf(room, win.edge) : null
   if (!win || !edge) return '통창으로 바꾸기'
   const blocked = openings.filter((opening) => opening.edge === win.edge && opening.id !== win.id)
   return isPictureWindow(win, edge.length, room.height, blocked) ? '일반 창으로' : '통창으로 바꾸기'
@@ -888,7 +907,7 @@ function WindowMark({
   onPointerDown: (event: ReactPointerEvent) => void
   onMenu: (event: ReactMouseEvent<SVGElement>) => void
 }) {
-  const edge = getEdge(room.outline, win.edge)
+  const edge = edgeOf(room, win.edge)
   if (!edge) return null
   const a = pointAt(edge, win.offset)
   const b = pointAt(edge, win.offset + win.width)
@@ -916,7 +935,7 @@ function DoorMark({
   Y: (y: number) => number
   onPointerDown: (event: ReactPointerEvent) => void
 }) {
-  const edge = getEdge(room.outline, door.edge)
+  const edge = edgeOf(room, door.edge)
   if (!edge) return null
   const hinge = pointAt(edge, door.offset)
   const closed = pointAt(edge, door.offset + door.width)

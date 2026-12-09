@@ -1,5 +1,6 @@
 import type { Furniture, FurnitureType, GoalId, LayoutResult, Placed, Scene } from '../types.ts'
 import { FURNITURE_LABEL, GOAL_LABEL, GOALS } from '../types.ts'
+import { apartmentLayout } from './apartmentFurnish.ts'
 import { solve } from './generate.ts'
 import type { UnitRoomKind } from './unitPlan.ts'
 
@@ -108,10 +109,14 @@ export function choiceNote(choice: LayoutChoice, placed: FurnitureType[], fallba
 }
 
 export function buildLayouts(scene: Scene, focus: RoomFocus): ShownLayout[] {
-  return layoutChoices(focus, scene.furniture).map((choice) => ({
+  const solved = layoutChoices(focus, scene.furniture).map((choice) => ({
     id: choice.id,
     label: choice.label,
     choice,
     result: solve(choice.goal, sceneForChoice(scene, choice)),
   }))
+  const apartment = apartmentLayout(scene)
+  if (!apartment?.ok) return solved
+  const choice: LayoutChoice = { id: 'apartment', label: '아파트 기준', goal: apartment.goal, types: null }
+  return [{ id: choice.id, label: choice.label, choice, result: apartment }, ...solved]
 }

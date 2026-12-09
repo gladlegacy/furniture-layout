@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
-import { DoubleSide, NoToneMapping, Plane, Raycaster, Shape, Vector2, Vector3, type Object3D, type OrthographicCamera } from 'three'
+import { DoubleSide, NoToneMapping, Path, Plane, Raycaster, Shape, Vector2, Vector3, type Object3D, type OrthographicCamera } from 'three'
 import type { Opening, Placed, Room } from '../types.ts'
 import { isInside } from '../layout/geometry.ts'
-import { boundsOf, getEdge, nearestEdgePoint, pointInPolygon, signedArea } from '../layout/polygon.ts'
+import { boundsOf, edgeOf, nearestEdgePoint, pointInRoom, signedArea } from '../layout/polygon.ts'
 import { lightsFromOpenings, type SunTime } from '../layout/sunlight.ts'
 import { Daylight } from './Daylight.tsx'
 import { Outdoors } from './Outdoors.tsx'
@@ -146,8 +146,20 @@ function Floor({ room }: { room: Room }) {
       else next.lineTo(x, y)
     })
     next.closePath()
+    for (const hole of room.holes ?? []) {
+      const ring = signedArea(hole) <= 0 ? hole : [...hole].reverse()
+      const path = new Path()
+      ring.forEach((point, index) => {
+        const x = point.x / 100
+        const y = -point.y / 100
+        if (index === 0) path.moveTo(x, y)
+        else path.lineTo(x, y)
+      })
+      path.closePath()
+      next.holes.push(path)
+    }
     return next
-  }, [room.outline])
+  }, [room.outline, room.holes])
   return (
     <group>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
@@ -193,9 +205,9 @@ function CameraRig({ room, resetKey }: { room: Room; resetKey: number }) {
 }
 
 function roomStand(x: number, y: number, room: Room, placed: Placed[]): boolean {
-  if (!pointInPolygon({ x, y }, room.outline)) return false
-  const wall = nearestEdgePoint(room.outline, { x, y })
-  if (wall && wall.distance < BODY) return false
+  if (!pointInRoom({ x, y }, room.outline, room.holes ?? [])) return false
+  const rings = [room.outline, ...(room.holes ?? [])]
+  if (rings.some((ring) => (nearestEdgePoint(ring, { x, y })?.distance ?? Infinity) < BODY)) return false
   return !placed.some((item) => x > item.x - 8 && x < item.x + item.w + 8 && y > item.y - 8 && y < item.y + item.d + 8)
 }
 
@@ -468,11 +480,29 @@ function OverviewPointer({
 
 function Walls({ room, openings }: { room: Room; openings: Opening[] }) {
   const ccw = signedArea(room.outline) >= 0
+  let base = room.outline.length
   return (
     <group>
       {room.outline.map((_, index) => (
         <EdgeWall key={index} room={room} edgeIndex={index} openings={openings.filter((opening) => opening.edge === index)} ccw={ccw} />
       ))}
+      {(room.holes ?? []).map((hole, holeIndex) => {
+        const holeCcw = signedArea(hole) >= 0
+        const start = base
+        base += hole.length
+        return hole.map((_, index) => {
+          const edgeIndex = start + index
+          return (
+            <EdgeWall
+              key={`hole-${holeIndex}-${index}`}
+              room={room}
+              edgeIndex={edgeIndex}
+              openings={openings.filter((opening) => opening.edge === edgeIndex)}
+              ccw={!holeCcw}
+            />
+          )
+        })
+      })}
     </group>
   )
 }
@@ -500,7 +530,7 @@ function EdgeWall({
   openings: Opening[]
   ccw: boolean
 }) {
-  const edge = getEdge(room.outline, edgeIndex)
+  const edge = edgeOf(room, edgeIndex)
   if (!edge || edge.length < 1) return null
   const angle = Math.atan2(edge.dy, edge.dx)
   const boxes = buildEdgeBoxes(room, edge.length, openings, ccw, `e${edgeIndex}`)

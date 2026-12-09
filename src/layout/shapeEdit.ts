@@ -1,5 +1,5 @@
-import type { Opening, Point, Scene } from '../types.ts'
-import { boundsOf, getEdge, nearestEdgePoint, snap10 } from './polygon.ts'
+import type { Opening, Point, RoomShape, Scene } from '../types.ts'
+import { boundsOf, edgeOf, getEdge, nearestEdgePoint, snap10 } from './polygon.ts'
 import { round2 } from './geometry.ts'
 
 export function resizeRoom(scene: Scene, width: number, depth: number): Scene {
@@ -7,20 +7,48 @@ export function resizeRoom(scene: Scene, width: number, depth: number): Scene {
   if (!(width >= 40) || !(depth >= 40) || box.width < 1 || box.depth < 1) return scene
   const scaleX = width / box.width
   const scaleY = depth / box.depth
-  const outline = scene.room.outline.map((point) => ({
+  const scalePoint = (point: { x: number; y: number }) => ({
     x: box.minX + (point.x - box.minX) * scaleX,
     y: box.minY + (point.y - box.minY) * scaleY,
-  }))
+  })
+  const outline = scene.room.outline.map(scalePoint)
+  const holes = scene.room.holes?.map((hole) => hole.map(scalePoint))
+  const nextRoom = { ...scene.room, outline, holes, shape: scaleShape(scene.room.shape, scaleX, scaleY) }
   const openings = scene.openings.map((opening) => {
-    const before = getEdge(scene.room.outline, opening.edge)
-    const after = getEdge(outline, opening.edge)
+    const before = edgeOf(scene.room, opening.edge)
+    const after = edgeOf(nextRoom, opening.edge)
     if (!before || !after || before.length < 1) return opening
     const scale = after.length / before.length
     const nextWidth = Math.max(10, opening.width * scale)
     const nextOffset = Math.max(0, Math.min(opening.offset * scale, Math.max(0, after.length - nextWidth)))
     return { ...opening, offset: round2(nextOffset), width: round2(nextWidth) }
   })
-  return { ...scene, room: { ...scene.room, outline }, openings }
+  return { ...scene, room: nextRoom, openings }
+}
+
+function scaleShape(shape: RoomShape | undefined, scaleX: number, scaleY: number): RoomShape | undefined {
+  if (!shape) return shape
+  const width = shape.width * scaleX
+  const depth = shape.depth * scaleY
+  if (shape.kind === 'rect') return { kind: 'rect', width, depth }
+  if (shape.kind === 'l') return { kind: 'l', width, depth, notchW: shape.notchW * scaleX, notchD: shape.notchD * scaleY, flip: shape.flip }
+  if (shape.kind === 'u') return { kind: 'u', width, depth, wing: shape.wing * scaleX, courtD: shape.courtD * scaleY }
+  return { kind: 'courtyard', width, depth, holeW: shape.holeW * scaleX, holeD: shape.holeD * scaleY }
+}
+
+export function setHoleEdgeLength(scene: Scene, holeIndex: number, index: number, length: number): Scene {
+  const holes = (scene.room.holes ?? []).map((hole) => hole.map((point) => ({ ...point })))
+  const hole = holes[holeIndex]
+  if (!hole) return scene
+  const edge = getEdge(hole, index)
+  if (!edge || !(length >= 20) || edge.length < 1) return scene
+  const end = (index + 1) % hole.length
+  const point = {
+    x: round2(edge.a.x + edge.dx * (length / edge.length)),
+    y: round2(edge.a.y + edge.dy * (length / edge.length)),
+  }
+  hole[end] = point
+  return { ...scene, room: { ...scene.room, holes } }
 }
 
 export function setEdgeLength(scene: Scene, index: number, length: number): Scene {

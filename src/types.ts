@@ -11,6 +11,7 @@ export type FurnitureType =
   | 'wardrobe'
   | 'bookshelf'
   | 'dresser'
+  | 'tvStand'
   | 'nightstand'
   | 'shower'
   | 'bathtub'
@@ -20,9 +21,17 @@ export type FurnitureType =
 
 export type GoalId = 'sleep' | 'study' | 'living' | 'storage' | 'open'
 
+export type RoomShape =
+  | { kind: 'rect'; width: number; depth: number }
+  | { kind: 'l'; width: number; depth: number; notchW: number; notchD: number; flip: boolean }
+  | { kind: 'u'; width: number; depth: number; wing: number; courtD: number }
+  | { kind: 'courtyard'; width: number; depth: number; holeW: number; holeD: number }
+
 export type Room = {
   height: number
   outline: Point[]
+  holes?: Point[][]
+  shape?: RoomShape
 }
 
 export type Opening = {
@@ -47,6 +56,7 @@ export type Scene = {
   room: Room
   openings: Opening[]
   furniture: Furniture[]
+  keepOut?: Rect[]
 }
 
 export type Rect = {
@@ -69,6 +79,7 @@ export type LayoutResult = {
   goal: GoalId
   ok: boolean
   message: string
+  why: string
   placed: Placed[]
   openAreaCm2: number
   openRect: Rect | null
@@ -87,6 +98,7 @@ export const FURNITURE_LABEL: Record<FurnitureType, string> = {
   wardrobe: '옷장',
   bookshelf: '책장',
   dresser: '서랍장',
+  tvStand: '거실장',
   nightstand: '협탁',
   shower: '샤워기',
   bathtub: '욕조',
@@ -104,6 +116,7 @@ export const FURNITURE_SUBJECT: Record<FurnitureType, string> = {
   wardrobe: '옷장이',
   bookshelf: '책장이',
   dresser: '서랍장이',
+  tvStand: '거실장이',
   nightstand: '협탁이',
   shower: '샤워기가',
   bathtub: '욕조가',
@@ -121,6 +134,7 @@ export const FURNITURE_OBJECT: Record<FurnitureType, string> = {
   wardrobe: '옷장을',
   bookshelf: '책장을',
   dresser: '서랍장을',
+  tvStand: '거실장을',
   nightstand: '협탁을',
   shower: '샤워기를',
   bathtub: '욕조를',
@@ -150,6 +164,19 @@ export const GOAL_CRITERIA: Record<GoalId, string> = {
     '큰 가구부터 벽에 붙여, 가장 큰 빈 직사각형 면적(여유 공간 비율)이 최대가 되는 배치를 고릅니다. 개별 가중치 대신 개방 면적만 비교합니다.',
 }
 
+export const GOAL_WHY: Record<GoalId, string> = {
+  sleep:
+    '잠자리는 등 뒤를 벽에 맡기고 문·창에서 거리를 둡니다. 보호된 영역이 생기면 경계가 낮아져 이완하기 쉽습니다.',
+  study:
+    '작업 자리는 낮빛을 받고, 휴식 자리와 경계를 나눕니다. 앉아 일할 자리가 분명하면 집중으로 전환하기 쉽습니다.',
+  living:
+    '쉬는 자리는 등을 벽에 붙이고 가운데 통행을 남깁니다. 뒤를 가린 채 방을 바라보면 긴장이 줄고, 함께 앉는 거리도 생깁니다.',
+  storage:
+    '물건을 벽 쪽으로 모아 바닥을 한쪽에 남깁니다. 시야가 정리되면 어수선함이 줄고, 남은 빈 바닥이 여유로 읽힙니다.',
+  open:
+    '가장 큰 빈 바닥을 남깁니다. 시선이 막히지 않는 면적이 클수록 방이 덜 답답하고, 움직이는 자유가 커집니다.',
+}
+
 export const WALL_LABEL: Record<Wall, string> = {
   north: '북쪽',
   south: '남쪽',
@@ -166,6 +193,7 @@ export const FURNITURE_TYPES: FurnitureType[] = [
   'wardrobe',
   'bookshelf',
   'dresser',
+  'tvStand',
   'nightstand',
   'shower',
   'bathtub',
@@ -183,6 +211,7 @@ export const DEFAULT_SIZE: Record<FurnitureType, Pick<Furniture, 'width' | 'dept
   wardrobe: { width: 100, depth: 60, height: 200 },
   bookshelf: { width: 80, depth: 35, height: 180 },
   dresser: { width: 80, depth: 45, height: 80 },
+  tvStand: { width: 180, depth: 45, height: 48 },
   nightstand: { width: 40, depth: 40, height: 50 },
   shower: { width: 90, depth: 90, height: 200 },
   bathtub: { width: 160, depth: 75, height: 55 },

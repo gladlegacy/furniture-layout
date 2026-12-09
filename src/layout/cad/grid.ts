@@ -65,15 +65,29 @@ export function dimSumMm(dimensions: CadDimension[], prefix: string, tier: 1 | 2
   }, 0)
 }
 
-export function columnMarks(bounds: GridBounds): { hatches: { x: number; y: number; w: number; d: number }[]; strokes: CadStroke[] } {
+function occupiesFootprint(rooms: { x: number; y: number; w: number; d: number }[], x: number, y: number): boolean {
+  const eps = 2
+  return rooms.some((room) => x >= room.x - eps && x <= room.x + room.w + eps && y >= room.y - eps && y <= room.y + room.d + eps)
+}
+
+export function columnMarks(
+  bounds: GridBounds,
+  rooms: { x: number; y: number; w: number; d: number }[],
+): { hatches: { x: number; y: number; w: number; d: number }[]; strokes: CadStroke[] } {
   const size = CAD_PRESET.columnSize
-  const corners = [
-    { x: toCadScale(bounds.minX) - size / 2, y: toCadScale(bounds.minY) - size / 2 },
-    { x: toCadScale(bounds.maxX) - size / 2, y: toCadScale(bounds.minY) - size / 2 },
-    { x: toCadScale(bounds.maxX) - size / 2, y: toCadScale(bounds.maxY) - size / 2 },
-    { x: toCadScale(bounds.minX) - size / 2, y: toCadScale(bounds.maxY) - size / 2 },
+  const hatches = [
+    { x: bounds.minX, y: bounds.minY },
+    { x: bounds.maxX, y: bounds.minY },
+    { x: bounds.maxX, y: bounds.maxY },
+    { x: bounds.minX, y: bounds.maxY },
   ]
-  const hatches = corners.map((point) => ({ x: point.x, y: point.y, w: size, d: size }))
+    .filter((corner) => occupiesFootprint(rooms, corner.x, corner.y))
+    .map((corner) => ({
+      x: toCadScale(corner.x) - size / 2,
+      y: toCadScale(corner.y) - size / 2,
+      w: size,
+      d: size,
+    }))
   const strokes = hatches.flatMap((box) => [
     {
       layer: 'A-COL' as const,

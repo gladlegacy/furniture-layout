@@ -38,6 +38,7 @@ export type CadDoor = {
   open: CadPoint
   frame: CadPoint[][]
   leaf: CadPoint[]
+  sliding?: boolean
 }
 
 export type CadWindow = {

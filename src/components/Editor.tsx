@@ -1,4 +1,4 @@
-import type { FurnitureType, Opening, Point, Scene } from '../types.ts'
+import type { FurnitureType, Opening, Point, RoomShape, Scene } from '../types.ts'
 import type { InventoryEntry as StoredEntry } from '../inventory.ts'
 import {
   DEFAULT_SIZE,
@@ -7,8 +7,9 @@ import {
   uid,
 } from '../types.ts'
 import { formatMm, measureRoom } from '../layout/dimensions.ts'
-import { edgeTitle, getEdge } from '../layout/polygon.ts'
-import { resizeRoom } from '../layout/shapeEdit.ts'
+import { edgeOf, edgeTitle, getEdge } from '../layout/polygon.ts'
+import { resizeRoom, setEdgeLength, setHoleEdgeLength } from '../layout/shapeEdit.ts'
+import { shapeScene } from '../layout/planShapes.ts'
 import type { ShapeTool } from './FloorPlan2D.tsx'
 import { Fold } from './Fold.tsx'
 import { InventoryPanel } from './InventoryPanel.tsx'
@@ -32,7 +33,7 @@ type EditorProps = {
   onGenerate: () => void
   onReset: () => void
   entries: StoredEntry[]
-  layouts?: { id: string; label: string; detail: string; note: string; criteria?: string; selected: boolean }[]
+  layouts?: { id: string; label: string; detail: string; note: string; criteria?: string; why?: string; selected: boolean }[]
   onSelectLayout?: (id: string) => void
   onSaveInventory: (name: string) => void
   onLoadInventory: (entry: StoredEntry) => void
@@ -61,7 +62,8 @@ export function Editor({
   savedName,
   onExportCad,
 }: EditorProps) {
-  const dims = measureRoom(scene.room.outline)
+  const dims = measureRoom(scene.room.outline, scene.room.holes ?? [])
+  const shape = scene.room.shape
 
   const patchOpening = (id: string, patch: Partial<Opening>) => {
     onChange({
@@ -121,6 +123,12 @@ export function Editor({
               <strong>선정 기준</strong>
               {layouts.find((layout) => layout.selected)?.criteria}
             </p>
+          )}
+          {layouts.find((layout) => layout.selected)?.why && (
+            <article className="layout-why">
+              <strong>왜 이렇게 두었나</strong>
+              <p>{layouts.find((layout) => layout.selected)?.why}</p>
+            </article>
           )}
         </div>
       )}
@@ -193,11 +201,12 @@ export function Editor({
             <label>
               변
               <select value={opening.edge} onChange={(event) => patchOpening(opening.id, { edge: Number(event.target.value) })}>
-                {scene.room.outline.map((_, index) => {
-                  const edge = getEdge(scene.room.outline, index)
+                {roomEdgeIndexes(scene.room).map((index) => {
+                  const edge = edgeOf(scene.room, index)
+                  const hole = index >= scene.room.outline.length
                   return (
                     <option key={index} value={index}>
-                      변 {index + 1} · {edgeTitle(scene.room.outline, index)} · {formatMm(edge?.length ?? 0)}
+                      {hole ? `중정 변 ${index - scene.room.outline.length + 1}` : `변 ${index + 1} · ${edgeTitle(scene.room.outline, index)}`} · {formatMm(edge?.length ?? 0)}
                     </option>
                   )
                 })}
@@ -217,6 +226,47 @@ export function Editor({
         ))}
       </Fold>
       <Fold title="방 모양" startOpen={false}>
+        <div className="seg shape-picks" role="group" aria-label="평면 형태 선택">
+          {SHAPE_PICKS.map((pick) => (
+            <button
+              key={pick.kind}
+              type="button"
+              className={shape?.kind === pick.kind ? 'on' : undefined}
+              onClick={() => onChange(shapeScene(scene, defaultShape(pick.kind, scene)))}
+            >
+              {pick.label}
+            </button>
+          ))}
+        </div>
+        {shape?.kind === 'l' && (
+          <button type="button" className="wide" onClick={() => onChange(shapeScene(scene, { ...shape, flip: !shape.flip }))}>
+            꺾임 방향 바꾸기
+          </button>
+        )}
+        {shape && (
+          <div className="fields">
+            <NumberField label="전체 가로" suffix="mm" value={toMm(shape.width)} onChange={(width) => onChange(shapeScene(scene, { ...shape, width: toCm(width) }))} />
+            <NumberField label="전체 세로" suffix="mm" value={toMm(shape.depth)} onChange={(depth) => onChange(shapeScene(scene, { ...shape, depth: toCm(depth) }))} />
+            {shape.kind === 'l' && (
+              <>
+                <NumberField label="꺾임 가로" suffix="mm" value={toMm(shape.notchW)} onChange={(notchW) => onChange(shapeScene(scene, { ...shape, notchW: toCm(notchW) }))} />
+                <NumberField label="꺾임 세로" suffix="mm" value={toMm(shape.notchD)} onChange={(notchD) => onChange(shapeScene(scene, { ...shape, notchD: toCm(notchD) }))} />
+              </>
+            )}
+            {shape.kind === 'u' && (
+              <>
+                <NumberField label="날개 폭" suffix="mm" value={toMm(shape.wing)} onChange={(wing) => onChange(shapeScene(scene, { ...shape, wing: toCm(wing) }))} />
+                <NumberField label="중정 깊이" suffix="mm" value={toMm(shape.courtD)} onChange={(courtD) => onChange(shapeScene(scene, { ...shape, courtD: toCm(courtD) }))} />
+              </>
+            )}
+            {shape.kind === 'courtyard' && (
+              <>
+                <NumberField label="중정 가로" suffix="mm" value={toMm(shape.holeW)} onChange={(holeW) => onChange(shapeScene(scene, { ...shape, holeW: toCm(holeW) }))} />
+                <NumberField label="중정 세로" suffix="mm" value={toMm(shape.holeD)} onChange={(holeD) => onChange(shapeScene(scene, { ...shape, holeD: toCm(holeD) }))} />
+              </>
+            )}
+          </div>
+        )}
         <div className="fields">
           <NumberField label="방 가로" suffix="mm" value={toMm(dims.width)} onChange={(width) => onChange(resizeRoom(scene, toCm(width), dims.depth))} />
           <NumberField label="방 세로" suffix="mm" value={toMm(dims.depth)} onChange={(depth) => onChange(resizeRoom(scene, dims.width, toCm(depth)))} />
@@ -236,8 +286,28 @@ export function Editor({
         <ul className="dim-list">
           <li>면적 {(dims.area / 10000).toFixed(1)}㎡ · 전체 가로 {formatMm(dims.width)} · 세로 {formatMm(dims.depth)}</li>
           {dims.edges.map((edge) => (
-            <li key={edge.index}>변 {edge.index + 1} {edge.title} {formatMm(edge.length)}</li>
+            <li key={edge.index}>
+              <NumberField
+                label={`변 ${edge.index + 1} ${edge.title}`}
+                suffix="mm"
+                value={toMm(edge.length)}
+                onChange={(length) => onChange(setEdgeLength(scene, edge.index, toCm(length)))}
+              />
+            </li>
           ))}
+          {(scene.room.holes ?? []).flatMap((hole, holeIndex) => hole.map((_, index) => {
+            const edge = getEdge(hole, index)
+            return (
+              <li key={`hole-${holeIndex}-${index}`}>
+                <NumberField
+                  label={`중정 변 ${index + 1}`}
+                  suffix="mm"
+                  value={toMm(edge?.length ?? 0)}
+                  onChange={(length) => onChange(setHoleEdgeLength(scene, holeIndex, index, toCm(length)))}
+                />
+              </li>
+            )
+          }))}
           {dims.corners.filter((corner) => corner.bent).map((corner) => (
             <li key={`corner-${corner.index}`}>
               점 {corner.index + 1} 각도 {Math.round(corner.angle)}° · 점까지 {formatMm(corner.lengthToPoint)}
@@ -270,4 +340,25 @@ export function Editor({
       </div>
     </aside>
   )
+}
+
+const SHAPE_PICKS: { kind: RoomShape['kind']; label: string }[] = [
+  { kind: 'rect', label: '기본 직사각형' },
+  { kind: 'l', label: 'ㄱ자형' },
+  { kind: 'u', label: 'ㄷ자형' },
+  { kind: 'courtyard', label: 'ㅁ자형' },
+]
+
+function roomEdgeIndexes(room: Scene['room']): number[] {
+  const count = room.outline.length + (room.holes ?? []).reduce((sum, hole) => sum + hole.length, 0)
+  return Array.from({ length: count }, (_, index) => index)
+}
+
+function defaultShape(kind: RoomShape['kind'], scene: Scene): RoomShape {
+  const current = scene.room.shape
+  if (current?.kind === kind) return current
+  if (kind === 'rect') return { kind, width: 400, depth: 350 }
+  if (kind === 'l') return { kind, width: 520, depth: 420, notchW: 220, notchD: 180, flip: false }
+  if (kind === 'u') return { kind, width: 560, depth: 400, wing: 150, courtD: 180 }
+  return { kind, width: 760, depth: 640, holeW: 240, holeD: 200 }
 }

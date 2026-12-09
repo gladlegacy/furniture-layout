@@ -5,8 +5,8 @@ import {
   backEdge,
   beside,
   centrality,
+  clearanceQuads,
   doorCenters,
-  doorQuads,
   flushPlacements,
   gridCandidates,
   isFlush,
@@ -20,7 +20,7 @@ import {
   centerOf,
 } from './geometry.ts'
 import { largestEmpty } from './openArea.ts'
-import { boundsOf, edgeTitle, getEdge, oppositeEdge, selfIntersects, signedArea, type Quad } from './polygon.ts'
+import { boundsOf, edgeOf, edgeTitle, getEdge, oppositeEdge, roomArea, selfIntersects, type Quad } from './polygon.ts'
 
 const BEAM = 8
 const KEEP = 12
@@ -63,17 +63,18 @@ export function validate(scene: Scene): string | null {
     if (!edge || edge.length < 40) return '방 모양의 각 변은 400mm 이상이어야 합니다.'
   }
   if (selfIntersects(outline)) return '방 모양이 서로 교차합니다.'
-  if (Math.abs(signedArea(outline)) < 500) return '방 넓이가 너무 작습니다.'
+  if (roomArea(outline, room.holes ?? []) < 500) return '방 넓이가 너무 작습니다.'
+  const edgeCount = outline.length + (room.holes ?? []).reduce((sum, hole) => sum + hole.length, 0)
 
   const grouped = new Map<number, Opening[]>()
   for (const opening of openings) {
-    if (!Number.isInteger(opening.edge) || opening.edge < 0 || opening.edge >= outline.length) {
+    if (!Number.isInteger(opening.edge) || opening.edge < 0 || opening.edge >= edgeCount) {
       return '문이나 창문이 없는 변을 가리킵니다.'
     }
     if (!Number.isFinite(opening.offset) || !Number.isFinite(opening.width) || opening.width <= 0 || opening.offset < 0) {
       return '문과 창문의 위치와 폭을 확인해 주세요.'
     }
-    const length = getEdge(outline, opening.edge)?.length ?? 0
+    const length = edgeOf(room, opening.edge)?.length ?? 0
     if (opening.offset + opening.width > length + 0.1) return '문이나 창문이 벽 길이를 벗어났습니다.'
     if (opening.kind === 'window') {
       if (opening.sill < 0 || opening.height <= 0) return '창문 높이를 확인해 주세요.'
@@ -106,7 +107,7 @@ export function validate(scene: Scene): string | null {
 }
 
 function fail(goal: GoalId, message: string): LayoutResult {
-  return { goal, ok: false, message, placed: [], openAreaCm2: 0, openRect: null }
+  return { goal, ok: false, message, why: '', placed: [], openAreaCm2: 0, openRect: null }
 }
 
 function cannotPlace(type: FurnitureType): string {
@@ -208,7 +209,7 @@ function scoreBed(goal: GoalId, placed: Placed, room: Scene['room'], openings: O
   const distance = nearestDoorDistance(centerOf(placed), doors)
   if (goal === 'sleep') score += distance * 0.9
   const windows = windowsOf(openings)
-  if (edge !== null && windows.some((win) => win.edge === edge && spanOverlap(placed, win, room.outline)) && goal === 'sleep') score -= 240
+  if (edge !== null && windows.some((win) => win.edge === edge && spanOverlap(placed, win, room)) && goal === 'sleep') score -= 240
   if (goal === 'study') {
     if (edge !== null && windows.some((win) => oppositeEdge(room.outline, win.edge) === edge)) score += 420
     score += minWindowDistance(placed, windows, room) * 0.45
@@ -224,7 +225,7 @@ function scoreDesk(goal: GoalId, placed: Placed, room: Scene['room'], openings: 
   const edge = backEdge(placed, room)
   if (goal === 'study') {
     score += 980 - distance * 2.4
-    if (edge !== null && windows.some((win) => win.edge === edge && spanOverlap(placed, win, room.outline))) score += 480
+    if (edge !== null && windows.some((win) => win.edge === edge && spanOverlap(placed, win, room))) score += 480
   } else if (isFlush(placed, room)) {
     score += 70
   }
@@ -454,10 +455,117 @@ function describe(goal: GoalId, placed: Placed[], scene: Scene, areaM2: number):
   return '수납 가구를 벽에 붙여 남은 바닥을 한쪽으로 모았습니다.'
 }
 
+export function placementWhy(goal: GoalId, placed: Placed[], scene: Scene, areaM2: number): string {
+  const { room, openings } = scene
+  const windows = windowsOf(openings)
+  const doors = doorCenters(room, openings)
+  const parts: string[] = []
+
+  if (goal === 'sleep') {
+    const bed = placed.find((item) => item.type === 'bed')
+    if (!bed) return '침대가 없어 잠자리 영역을 만들기 어렵습니다. 잠은 등 뒤가 가려진 자리에서 긴장이 풀리기 쉽습니다.'
+    const edge = backEdge(bed, room)
+    if (edge !== null) {
+      parts.push(
+        `침대 머리맡이 ${edgeTitle(room.outline, edge)} 벽에 닿아 등 뒤를 가립니다. 잠자리에서는 뒤를 벽에 맡기면 경계가 낮아져 더 쉽게 이완됩니다.`,
+      )
+    } else {
+      parts.push('침대를 방 안에 두었습니다. 머리맡이 벽에 닿으면 보호감이 커지므로, 가능하면 벽을 등지는 편이 편합니다.')
+    }
+    if (doors.length > 0) {
+      const distance = Math.round(nearestDoorDistance(centerOf(bed), doors))
+      parts.push(`문과는 약 ${formatMm(distance)} 떨어져 있어, 통행과 시선이 침대를 스치지 않게 개인 영역을 지킵니다.`)
+    }
+    if (edge !== null && windows.some((win) => win.edge === edge && spanOverlap(bed, win, room))) {
+      parts.push('머리맡이 창문과 겹쳐 빛·온도 변화가 수면을 깨울 수 있습니다. 창에서 조금 떨어지면 더 안정적입니다.')
+    } else if (windows.length > 0) {
+      parts.push('창과 머리맡이 겹치지 않아, 빛과 바깥 소음이 잠을 깨우기 어렵습니다.')
+    }
+    if (placed.some((item) => item.type === 'nightstand' && beside(item, bed, 16))) {
+      parts.push('협탁을 손 닿는 자리에 두어, 밤에 일어날 일을 줄이고 잠자리 영역이 완성된 느낌을 줍니다.')
+    }
+    return parts.join(' ')
+  }
+
+  if (goal === 'study') {
+    const desk = placed.find((item) => item.type === 'desk')
+    const chair = placed.find((item) => item.type === 'chair')
+    if (!desk) return '책상이 없어 작업 자리를 고정하기 어렵습니다. 앉아 일할 자리가 분명해야 집중으로 전환하기 쉽습니다.'
+    if (windows.length === 0) {
+      parts.push('창문이 없어 책상을 벽에 붙였습니다. 시선이 벽으로 막히면 주의가 한곳으로 모이기 쉽습니다.')
+    } else {
+      const distance = Math.round(minWindowDistance(desk, windows, room))
+      const edge = backEdge(desk, room)
+      const onWindowWall = edge !== null && windows.some((win) => win.edge === edge && spanOverlap(desk, win, room))
+      if (onWindowWall || distance < 80) {
+        const place = distance < 8 ? '책상을 창문에 붙여' : `책상을 창문에서 약 ${formatMm(distance)} 위치에 두어`
+        parts.push(
+          `${place} 낮빛이 작업면을 비추게 합니다. 자연광은 각성과 집중을 돕고, 시간과 날씨를 눈으로 확인할 수 있어 고립감을 줄입니다.`,
+        )
+      } else {
+        parts.push(`책상을 창문에서 약 ${formatMm(distance)} 떨어뜨려 두었습니다. 눈부심을 피하면서도 낮빛을 가까이 두는 자리입니다.`)
+      }
+    }
+    if (scene.furniture.some((item) => item.type === 'chair')) {
+      if (chair && beside(chair, desk, 30)) {
+        parts.push('의자 앞 공간을 비워 앉아 일하는 자세를 고정합니다. 작업 자리가 분명하면 방 안에서도 공부하는 마음으로 전환하기 쉽습니다.')
+      } else {
+        parts.push('의자 자리를 충분히 비우지 못했습니다. 무릎 앞이 막히면 오래 앉기 불편하고 집중이 깨지기 쉽습니다.')
+      }
+    }
+    const bed = placed.find((item) => item.type === 'bed')
+    if (bed && windows.length > 0) {
+      parts.push('침대는 창문에서 멀어 휴식과 일의 자리를 나눕니다. 잠자리와 책상이 섞이면 쉬기도 공부하기도 모호해집니다.')
+    }
+    return parts.join(' ')
+  }
+
+  if (goal === 'living') {
+    const sofa = placed.find((item) => item.type === 'sofa')
+    const table = placed.find((item) => item.type === 'table')
+    if (!sofa) {
+      return `가구를 벽에 붙여 가운데 ${areaM2.toFixed(1)}㎡를 남겼습니다. 한가운데를 비우면 답답함이 줄고, 지나다니는 스트레스가 작아집니다.`
+    }
+    const edge = backEdge(sofa, room)
+    if (edge !== null) {
+      parts.push(
+        `소파 등을 ${edgeTitle(room.outline, edge)} 벽에 붙여, 등이 보호된 채 방을 바라보게 합니다. 뒤를 가리면 긴장이 줄고 쉬는 자리로 읽힙니다.`,
+      )
+    } else {
+      parts.push('소파가 방 한가운데에 가깝습니다. 등을 벽에 붙이면 보호감이 커지고, 방이 사교 공간으로 정리됩니다.')
+    }
+    if (table && beside(table, sofa, 40)) {
+      parts.push('테이블을 소파 앞에 두어 마주 앉는 거리를 만들었습니다. 너무 멀지도 가깝지도 않은 간격이 함께 쉬는 느낌을 줍니다.')
+    }
+    parts.push(`가운데 통행을 남겨 가장 큰 빈 바닥이 ${areaM2.toFixed(1)}㎡입니다. 시선이 트이면 방이 넓게 느껴집니다.`)
+    return parts.join(' ')
+  }
+
+  if (goal === 'storage') {
+    const storage = placed.filter((item) => isStorage(item.type))
+    if (storage.length === 0) {
+      return '수납 가구가 없어 물건을 시야 밖으로 모으기 어렵습니다. 바닥이 비면 방이 정돈된 느낌을 줍니다.'
+    }
+    const flush = storage.filter((item) => isFlush(item, room)).length
+    parts.push(
+      flush > 0
+        ? `수납 ${flush}점을 벽에 붙여 바닥을 한쪽으로 모았습니다. 물건이 시야 가장자리에 정리되면 어수선함이 줄고, 남은 빈 바닥이 여유로 읽힙니다.`
+        : '수납을 한곳에 모으려 했습니다. 벽에 붙이면 물건이 시야에서 물러나 방이 정돈되어 보입니다.',
+    )
+    parts.push(`가장 큰 빈 바닥은 ${areaM2.toFixed(1)}㎡입니다. 쓸 수 있는 바닥이 보이면 공간이 내 통제 안에 있다는 느낌이 납니다.`)
+    return parts.join(' ')
+  }
+
+  parts.push(
+    `가구를 벽 쪽으로 붙여 가장 큰 빈 직사각형이 ${areaM2.toFixed(1)}㎡입니다. 시선이 막히지 않는 면적이 클수록 방이 덜 답답하고, 움직이는 자유가 커집니다.`,
+  )
+  return parts.join(' ')
+}
+
 export function solve(goal: GoalId, scene: Scene): LayoutResult {
   const error = validate(scene)
   if (error) return fail(goal, error)
-  const doors = doorQuads(scene.room, scene.openings)
+  const doors = clearanceQuads(scene.room, scene.openings, scene.keepOut ?? [])
   const windows = windowsOf(scene.openings)
   const steps = buildSteps(goal, scene.furniture)
   let beam: Beam[] = [{ placed: [], score: 0 }]
@@ -504,6 +612,7 @@ export function solve(goal: GoalId, scene: Scene): LayoutResult {
     goal,
     ok: true,
     message: describe(goal, best.placed, scene, areaM2),
+    why: placementWhy(goal, best.placed, scene, areaM2),
     placed: best.placed,
     openAreaCm2: open.area,
     openRect: open.rect,

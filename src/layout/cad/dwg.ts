@@ -9,6 +9,7 @@ import {
   Line,
   LineWeightType,
   MeasurementUnits,
+  Point,
   TextEntity,
   TextStyle,
   UnitsType,
@@ -17,7 +18,7 @@ import {
   XYZ,
 } from '@node-projects/acad-ts'
 import type { CadPoint } from './coordinates.ts'
-import { boundsFrom, cleanRing, isUsefulLine } from './cleanGeometry.ts'
+import { boundsFrom, cleanRing, isUsefulLine, prepareDocument } from './cleanGeometry.ts'
 import { CAD_LINETYPES, CAD_PRESET, presetLayers } from './preset.ts'
 import type { CadDimension, CadDocument, CadDoor, CadHatch, CadStroke, CadText, CadWall, CadWindow } from './types.ts'
 
@@ -32,6 +33,7 @@ type Ctx = {
 const KOREAN_FONT = 'malgun.ttf'
 
 export function writeDwg(document: CadDocument): Uint8Array {
+  const clean = prepareDocument(document)
   const dwg = new DwgFile(ACadVersion.AC1032)
   const header = dwg.header
   const layerTable = dwg.layers
@@ -39,7 +41,7 @@ export function writeDwg(document: CadDocument): Uint8Array {
   const model = dwg.modelSpace
   if (!header || !layerTable || !lineTypes || !model) throw new Error('CAD 문서를 만들지 못했습니다.')
 
-  const box = boundsOf(document)
+  const box = boundsOf(clean)
   header.insUnits = UnitsType.Millimeters
   header.measurementUnits = MeasurementUnits.Metric
   header.splineType = 6
@@ -57,7 +59,7 @@ export function writeDwg(document: CadDocument): Uint8Array {
 
   const continuous = lineTypes.continuous
   const layers = new Map<string, Layer>()
-  for (const spec of document.layers.length ? document.layers : presetLayers()) {
+  for (const spec of clean.layers.length ? clean.layers : presetLayers()) {
     const layer = layerTable.tryGetValue(spec.name) ?? new Layer(spec.name)
     layer.color = new Color(spec.color)
     layer.lineWeight = weightOf(spec.lineweight)
@@ -73,17 +75,19 @@ export function writeDwg(document: CadDocument): Uint8Array {
     textStyle,
   }
 
-  for (const wall of document.walls) addWall(ctx, wall)
-  for (const hatch of document.hatches) addHatch(ctx, hatch)
-  for (const door of document.doors) addDoor(ctx, door)
-  for (const window of document.windows) addWindow(ctx, window)
-  for (const item of document.furniture) {
-    if (item.width <= 0.5 || item.depth <= 0.5) continue
+  for (const wall of clean.walls) addWall(ctx, wall)
+  for (const hatch of clean.hatches) addHatch(ctx, hatch)
+  for (const door of clean.doors) addDoor(ctx, door)
+  for (const window of clean.windows) addWindow(ctx, window)
+  for (const item of clean.furniture) {
     addClosed(ctx, item.layer.name, orientedRect(item.x, item.y, item.width, item.depth, item.rotation))
   }
-  for (const stroke of document.fixtures) addStroke(ctx, stroke)
-  for (const text of document.texts) addTextItem(ctx, text)
-  for (const dim of document.dimensions) addDimension(ctx, dim)
+  for (const stroke of clean.fixtures) addStroke(ctx, stroke)
+  for (const text of clean.texts) addTextItem(ctx, text)
+  for (const dim of clean.dimensions) addDimension(ctx, dim)
+  for (const entity of [...model.entities]) {
+    if (entity instanceof Point) model.entities.remove(entity)
+  }
 
   fitView(dwg, box)
   return DwgWriter.writeToBuffer(dwg)
@@ -197,11 +201,12 @@ function addHatch(ctx: Ctx, hatch: CadHatch): void {
 }
 
 function addDoor(ctx: Ctx, door: CadDoor): void {
-  const radius = Math.hypot(door.closed.x - door.hinge.x, door.closed.y - door.hinge.y) || door.width
-  const sweep = minorArc(door.startAngle, door.endAngle)
   for (const poly of door.frame) addClosed(ctx, 'A-DOOR', poly)
   addClosed(ctx, 'A-DOOR', door.leaf)
   addLine(ctx, 'A-DOOR', door.hinge, door.closed)
+  if (door.sliding) return
+  const radius = Math.hypot(door.closed.x - door.hinge.x, door.closed.y - door.hinge.y) || door.width
+  const sweep = minorArc(door.startAngle, door.endAngle)
   addArc(ctx, 'A-DOOR-SWING', door.hinge, radius, sweep.start, sweep.end)
   addLine(ctx, 'A-DOOR-SWING', door.hinge, door.open)
 }
@@ -267,7 +272,7 @@ function addClosed(ctx: Ctx, layer: string, points: CadPoint[], closed = true): 
 
 function addLine(ctx: Ctx, layer: string, a: CadPoint, b: CadPoint): void {
   if (!isUsefulLine(a, b)) return
-  if (layer === 'A-DOOR-SWING') {
+  if (layer === 'A-DOOR-SWING' || (layer === 'A-SECT-MARK' && Math.hypot(b.x - a.x, b.y - a.y) > 400)) {
     addDashedLine(ctx, layer, a, b)
     return
   }

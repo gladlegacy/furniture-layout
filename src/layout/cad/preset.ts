@@ -22,6 +22,7 @@ export type CadLayerName =
   | 'A-ANNO-TEXT'
   | 'A-TEXT'
   | 'A-ANNO-TTLB'
+  | 'A-SECT-MARK'
   | 'A-SECT-STR'
   | 'A-SECT-ELEV'
   | 'A-SECT-FIN'
@@ -80,6 +81,7 @@ export const CAD_LAYERS: Record<string, CadLayer> = {
   anno: { name: 'A-ANNO-TEXT', color: 7, label: '문자', linetype: 'CONTINUOUS', lineweight: 18 },
   text: { name: 'A-TEXT', color: 7, label: '문자', linetype: 'CONTINUOUS', lineweight: 18 },
   title: { name: 'A-ANNO-TTLB', color: 7, label: '도곽', linetype: 'CONTINUOUS', lineweight: 25 },
+  sectionMark: { name: 'A-SECT-MARK', color: 1, label: '단면 절단선', linetype: 'HIDDEN', lineweight: 25 },
   sectionCut: { name: 'A-SECT-STR', color: 7, label: '단면 절단 구조', linetype: 'CONTINUOUS', lineweight: 45 },
   sectionElev: { name: 'A-SECT-ELEV', color: 8, label: '단면 투영', linetype: 'CONTINUOUS', lineweight: 13 },
   sectionFin: { name: 'A-SECT-FIN', color: 8, label: '단면 마감', linetype: 'CONTINUOUS', lineweight: 18 },
