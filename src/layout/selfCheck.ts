@@ -140,6 +140,9 @@ assert(unit.plans.length >= 3, unit.message || `시안 ${unit.plans.length}`)
 assert(unit.plans.some((plan) => plan.id.includes('84-plate')), '84㎡ 4-Bay 판상형')
 assert(unit.plans.some((plan) => plan.id.includes('59-plate')), '59㎡ 판상형')
 assert(unit.plans.some((plan) => plan.id.includes('84-tower')), '84㎡ 타워형')
+assert(unit.plans.some((plan) => plan.id === 'kr-l'), 'ㄱ자형')
+assert(unit.plans.some((plan) => plan.id === 'kr-u'), 'ㄷ자형')
+assert(unit.plans.some((plan) => plan.id === 'kr-court'), 'ㅁ자형')
 for (const plan of unit.plans) {
   assert(plan.note.length > 0, plan.label)
   assert(plan.rooms.filter((room) => room.kind === 'bathroom').length === 2, `${plan.label} 화장실`)
@@ -191,7 +194,9 @@ for (const plan of unit.plans) {
   assert(Math.abs(ratio - livingKitchen / habitableArea) < 1e-9, `${plan.label} 개방감`)
   assert(ratio > 0.3 && ratio < 0.85, `${plan.label} 개방감 범위`)
   const covered = plan.rooms.reduce((sum, room) => sum + room.w * room.d, 0)
-  assert(covered === width * depth, `${plan.label} 면적 ${covered}`)
+  const shaped = plan.id === 'kr-l' || plan.id === 'kr-u' || plan.id === 'kr-court'
+  if (shaped) assert(covered < width * depth && covered > width * depth * 0.55, `${plan.label} 빈 영역 ${covered}`)
+  else assert(covered === width * depth, `${plan.label} 면적 ${covered}`)
   for (let i = 0; i < plan.rooms.length; i++) {
     for (let j = i + 1; j < plan.rooms.length; j++) {
       const a = plan.rooms[i]!
